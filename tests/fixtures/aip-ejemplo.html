@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>ENAIRE AIP · ejemplo de tabla PRKG</title>
+  </head>
+  <body>
+    <!-- Tabla señuelo con PRKG en el texto pero sin las cabeceras de la tabla de parking. -->
+    <table>
+      <thead>
+        <tr>
+          <th>Plataforma</th>
+          <th>Observaciones</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Resistencia</td>
+          <td>PRKG del 50 al 74: PCN 104/R/A/W/T. COORD verificadas.</td>
+        </tr>
+        <tr>
+          <td>Calles</td>
+          <td>Anchura 25 m.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- Cabecera bilingüe en dos filas, como en el AIP real. -->
+    <table class="table_normal">
+      <thead>
+        <tr>
+          <th><p>PRKG</p></th>
+          <th><p>RAMPA</p></th>
+          <th><p>COORD</p></th>
+          <th><p>SALIDA</p></th>
+          <th><p>MAX ACFT</p></th>
+          <th colspan="2"><p>APROAR</p></th>
+          <th><p>OBSERVACIONES</p></th>
+        </tr>
+        <tr>
+          <th><p>PRKG</p></th>
+          <th><p>RAMP</p></th>
+          <th><p>COORD</p></th>
+          <th><p>EXIT</p></th>
+          <th><p>MAX_ACFT</p></th>
+          <th colspan="2"><p>NOSE TO</p></th>
+          <th><p>REMARKS</p></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>421</td>
+          <td>R17</td>
+          <td>4*1*17:17.41"N 002*04*45.93"E</td>
+          <td>Autónoma</td>
+          <td>B763</td>
+          <td colspan="2">E</td>
+          <td>INCOMP. 420, 422</td>
+        </tr>
+        <tr>
+          <td>422</td>
+          <td>R17</td>
+          <td>40*28*19.15"N 003*33*38.87"W</td>
+          <td>Remolcada</td>
+          <td>A333</td>
+          <td colspan="2">W</td>
+          <td>400 Hz – A/C, INCOMP. 421</td>
+        </tr>
+        <tr>
+          <td>423</td>
+          <td>–</td>
+          <td>40*28*20.00"N 003*33*40.00"W</td>
+          <td>-</td>
+          <td>-</td>
+          <td colspan="2">-</td>
+          <td>–</td>
+        </tr>
+        <tr>
+          <td>424</td>
+          <td>R18</td>
+          <td>40*28*21.25"N 003*33*41.50"W</td>
+          <td>auto</td>
+          <td>B738</td>
+          <td colspan="2">E</td>
+          <td><p>INCOMP. 421, 422</p><p>PUSH-BACK si PRKG 425 ocupado (1)</p></td>
+        </tr>
+        <!-- Fila con celdas de menos: debe generar aviso y no romper el bucle. -->
+        <tr>
+          <td>425</td>
+          <td>R18</td>
+          <td>40*28*22.00"N 003*33*42.00"W</td>
+          <td>Remolcada</td>
+        </tr>
+        <!-- Fila con coordenada imposible: aviso e ignorada. -->
+        <tr>
+          <td>426</td>
+          <td>R18</td>
+          <td>95*00*00.00"N 003*33*42.00"W</td>
+          <td>Remolcada</td>
+          <td>A320</td>
+          <td colspan="2">E</td>
+          <td>-</td>
+        </tr>
+        <!-- Fila sin designador (nota al pie dentro del tbody): aviso e ignorada. -->
+        <tr>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td colspan="2"></td>
+          <td>(1) PUSH-BACK: nota al pie</td>
+        </tr>
+        <!-- Designador duplicado: se conserva el primero. -->
+        <tr>
+          <td>421</td>
+          <td>R17</td>
+          <td>40*28*23.00"N 003*33*43.00"W</td>
+          <td>Autónoma</td>
+          <td>B763</td>
+          <td colspan="2">E</td>
+          <td>-</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <table>
+      <thead>
+        <tr>
+          <th>(1)</th>
+          <th>Notas</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>421</td>
+          <td>No es una tabla de parking.</td>
+        </tr>
+      </tbody>
+    </table>
+  </body>
+</html>

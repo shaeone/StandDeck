@@ -1,0 +1,1148 @@
+# StandDeck
+
+Aplicación de escritorio (Electron + TypeScript) para extraer los stands de
+estacionamiento de los aeropuertos españoles desde el AIP de ENAIRE, verlos y
+editarlos sobre un mapa y exportarlos en formato GRPlugin (Ground Radar Plugin).
+
+Estado actual: **Fases 1 a 5 y 7 a 11 completadas** (carga del AIP HTML y PDF,
+importación GRPlugin, edición individual y masiva, historial, salud avanzada,
+restauración de originales, geometría en el mapa, revisión de cambios del AIP,
+base de datos FAA de aeronaves, medidas comunes AIP/GRPlugin, carpeta de
+exportación elegida por el usuario, empaquetado con electron-builder para
+Windows, macOS y Linux, exportación conjunta de varios aeropuertos en un archivo
+único por FIR y/o aeropuerto, comprobación de cambios del AIP de todos los
+aeropuertos, salud ampliada sin medir solapes, versiones con el archivo
+`VERSION` y publicación de Releases en GitHub, y versión portable de Windows
+con los datos junto al ejecutable).
+
+La guía de uso para el usuario final está en [`MANUAL.md`](MANUAL.md). La guía
+para cambiar la versión, compilar y publicar una Release está en
+[`COMPILAR_VERSION.md`](COMPILAR_VERSION.md). Este README resume el
+funcionamiento y los detalles técnicos.
+
+## Requisitos
+
+- Node.js 22 o superior y npm.
+- Conexión a internet para descargar las teselas de OpenStreetMap y el AIP. El modo oscuro del mapa se aplica con un filtro CSS sobre las teselas, sin API ni claves.
+
+## Puesta en marcha
+
+```bash
+npm install
+npm start        # compila y abre la aplicación
+```
+
+Otros scripts:
+
+```bash
+npm run build      # compila main, preload y renderer en dist/
+npm run typecheck  # comprobación estricta de TypeScript
+npm run sincronizar-version # copia VERSION en package.json y package-lock.json
+npm test           # compila y ejecuta los tests (node --test)
+npm run empaquetar # carpeta ejecutable en release/ (sin archivo final)
+npm run dist       # paquete de la plataforma actual (Windows: portable)
+npm run dist:win   # ejecutable portable de Windows (x64; requiere Windows)
+npm run dist:mac   # DMG y ZIP de macOS (x64 y arm64; requiere macOS)
+npm run dist:linux # AppImage y deb de Linux (x64; requiere Linux)
+```
+
+> Nota: si npm bloquea los scripts de instalación, ejecuta una vez
+> `node node_modules/electron/install.js` para descargar el binario de Electron.
+
+## Qué incluye la aplicación
+
+- **Cargar AIP (URL)** y **Cargar AIP (archivo)**: admiten páginas HTML y PDF
+  del AIP (se reconoce el tipo por el contenido, no por la extensión). Se pueden
+  cargar **varios documentos** de las dos formas: en URL pegando una o varias
+  direcciones (una por línea) y en archivo seleccionando varios archivos (p. ej.
+  las dos cartas PDC de LEMD). Se aplica el parser a cada uno, se unen sus
+  stands sin duplicar designadores y el conjunto se compara con lo cargado en la
+  aplicación. Para URLs se valida `http`/`https`, con 30 s de tiempo máximo por
+  descarga y 25 MB de tamaño máximo por documento.
+- **Importar GRPlugin (.txt)**: analiza el fichero, agrupa los stands por ICAO y
+  pide qué aeropuertos importar y con qué estrategia (*Fusionar*, *Reemplazar*,
+  *Solo añadir nuevos*). Lee todas las líneas de `GRpluginStands.txt`
+  (apartado 3.6 de la guía de GRPlugin).
+- **Editar un stand**: botón ✎ en la fila, botón «Editar stand» en el popup del
+  mapa, doble clic en la fila o en el marcador. Abre un editor con todos los
+  campos AIP y GRPlugin del stand (ver más abajo), valida los valores y guarda
+  `stands.json` al momento. Si el guardado falla no se cambia nada en memoria.
+  Dentro del editor, **Deshacer** o `Ctrl+Z` revierte el último cambio del
+  formulario (campos, casillas y filas BLOCKS/LIMITS) y cada deshacer se anota
+  en el registro. Fuera de los diálogos, `Ctrl+Z` deshace el último cambio
+  guardado y ese deshacer queda en el histórico de movimientos.
+- **Revisión de cambios al recargar el AIP**: si el aeropuerto ya tiene stands,
+  la carga del AIP no sobrescribe nada: calcula un diff y muestra un diálogo para
+  elegir qué aplicar (ver «Revisión de cambios del AIP»).
+- **Carpeta de exportación y barra de herramientas**: no hay carpeta de
+  exportación por defecto. La primera vez que se pulsa «Exportar GRPlugin» se
+  pide elegir una carpeta; la elección se guarda en `data/configuracion.json` y
+  se reutiliza en adelante. La barra de herramientas muestra la carpeta elegida
+  y permite cambiarla con «Elegir carpeta…»/«Cambiar carpeta…», junto al estado
+  de la base FAA. Cada exportación crea `{carpetaElegida}/{ICAO}/` y guarda ahí
+  `{ICAO}-stands-YYYYMMDD-HHmmss.txt` y `{ICAO}-stands-latest.txt`.
+- **Exportar varios (archivo único)**: el botón «Exportar varios…» abre un
+  diálogo con casillas para elegir **FIR completas** (`LECB` Barcelona, `LECM`
+  Madrid, `GCCC` Canarias) y/o **aeropuertos individuales** con datos guardados
+  (marcar una FIR selecciona todos sus aeropuertos con datos; también se puede
+  marcar un aeropuerto suelto). Genera un único fichero con todos los stands
+  elegidos (ver «Exportación conjunta de varios aeropuertos»).
+- **Comprobar AIP de todos**: el botón «Comprobar AIP de todos» descarga el AIP
+  de todos los aeropuertos con datos y URL recordada, y compara sin modificar
+  nada. El diálogo muestra cada aeropuerto como *Con cambios*, *Sin cambios*,
+  *Sin URL*, *Sin datos* o *Error*; en los que tienen cambios, **Revisar**
+  abre su revisión normal (ver «Comprobación de cambios de todos los
+  aeropuertos»).
+- **Versión visible**: la cabecera muestra la versión de la aplicación (por
+  ejemplo `v0.2.0`) junto al nombre, tomada del archivo `VERSION` al compilar.
+- **Versión portable de Windows**: `npm run dist:win` genera un único `.exe`
+  portable que no necesita instalación y que guarda todos sus datos en la
+  carpeta `Datos` junto al ejecutable. Es la única versión de Windows (ver
+  «Versión portable (Fase 11)»).
+- **Reset aeropuerto**: borra `stands.json`, `grplugin-original.json` y
+  `grplugin-global.json`; conserva `aip-original.json` y la caché del AIP. Las
+  exportaciones guardadas en la carpeta elegida no se tocan.
+- **Eliminar stands**:
+  - Individual: ✕ en la fila, «Eliminar stand» en el popup o tecla **Supr** con
+    una fila seleccionada. Pide confirmación (reforzada si el stand procede del
+    AIP) y guarda `stands.json`.
+  - Aeropuerto completo: borra todos los datos del aeropuerto (`data/{ICAO}`
+    completo y la caché del AIP); el registro se conserva.
+- **Base de datos de aeronaves (FAA ACD)**: al arrancar descarga en silencio el
+  libro Excel de la FAA si no hay base local, o comprueba sin bloquear si hay una
+  versión más reciente y avisa con un pop-up (ver «Base de datos de aeronaves»).
+  La base alimenta el buscador del campo Máx. aeronave y el cálculo de
+  `WINGSPAN` al exportar (ver «Aeronave máxima, USE y WINGSPAN desde el AIP»).
+- **Barra de herramientas de la base FAA**: muestra la fecha y el número de
+  aeronaves de la base local, una insignia con el estado («Al día», «Nueva
+  versión disponible», «Actualizada», «Sin conexión», «Actualizando…»…) y el
+  botón **Actualizar base de aeronaves** para forzar la descarga y el parseo en
+  cualquier momento.
+- **Mapa oscuro con menos contraste**: las teselas de OpenStreetMap se invierten
+  y desaturan con un filtro CSS más suave (`contrast(0.7)`, `brightness(0.86)`).
+- **Abrir carpeta de datos** y panel de registro colapsable.
+- Selector ampliado con 31 aeropuertos. Si un fichero GRPlugin trae un ICAO que
+  no está en el catálogo, se añade al selector.
+
+### Carga de AIP y coherencia
+
+- Si el aeropuerto no tiene `stands.json`, la carga crea los stands con los
+  valores por defecto y guarda `stands.json` y `aip-original.json`.
+- Si ya existe `stands.json`, la carga **no sobrescribe nada**: calcula la
+  revisión de cambios (ver más abajo) usando el conjunto unido de todos los
+  archivos. Si no hay cambios actualiza `aip-original.json`; si los hay guarda
+  los documentos en `cache/{ICAO}-aip-pendiente*.{html|pdf}` hasta que el
+  usuario aplica o descarta.
+- Si el AIP nuevo no contiene ningún stand válido, se conservan los stands
+  guardados y solo se avisa.
+- Antes de guardar se comprueba que **cada documento** corresponde al aeropuerto
+  seleccionado (`<title>` y encabezados del HTML, cabecera `AD 2-XXXX` del PDF o
+  nombre/URL). Si alguno no coincide o no se puede parsear se muestra un error
+  (con el nombre del archivo si hay varios) y no se guarda nada. El selector
+  ignora la rueda del ratón para no cambiar de aeropuerto por accidente.
+
+### Salida del stand en el AIP
+
+La columna SALIDA se interpreta así: `A` o «Autónoma» → Autónoma; `R` o
+«Remolcada» → Remolcada; `A-R`, `A/R`, `A y R`, «Ambas» o «Autónoma y
+remolcada» → Ambas (las dos salidas son posibles); guiones o vacío →
+Desconocida. En el mapa, las salidas «Ambas» se marcan con un punto mitad verde
+y mitad ámbar; en la lista, el filtro, el popup y el editor aparecen como
+«Ambas».
+
+### Formatos del AIP admitidos (HTML)
+
+La tabla se localiza por el texto de sus cabeceras (una celda `PRKG` y otra que
+empieza por `COOR`, como `COORD` o `COOR`), nunca por posición. Se admiten
+cabeceras en varias filas, `rowspan`/`colspan` y celdas con `colspan` en los
+datos. Las filas incompletas, con coordenada inválida, sin designador o
+duplicadas se avisan y se ignoran sin romper el parseo.
+
+Coordenadas: formato con separadores (`4*1*17:17.41"N 002*04*45.93"E`) y
+compacto de ENAIRE (`393253.57N 0024323.17E`).
+
+### Formatos del AIP admitidos (PDF)
+
+El parser (`src/main/parser-aip-pdf.ts`, con `pdfjs-dist`) agrupa los textos por
+posición: cada línea se reparte en columnas según los centros de la cabecera
+(`PRKG RAMPA COORD SALIDA MAX ACFT APROAR OBSERVACIONES`) de cada página; las
+páginas sin cabecera se ignoran y las notas al pie se descartan.
+
+Probado con las páginas PDC de LEMD (solo existen en inglés):
+
+- `https://aip.enaire.es/AIP/contenido_AIP/AD/AD2/LEMD/LE_AD_2_LEMD_PDC_1_en.pdf`
+  → 221 stands, 0 avisos.
+- `https://aip.enaire.es/AIP/contenido_AIP/AD/AD2/LEMD/LE_AD_2_LEMD_PDC_2_en.pdf`
+  → 192 stands, 0 avisos.
+
+Las PDC 1 y 2 tienen conjuntos de stands distintos y sin solapes. Para cargar
+LEMD completo, selecciona **los dos PDF a la vez** en **Cargar AIP (archivo)** o
+pega sus dos URL (una por línea) en **Cargar AIP (URL)**: se unen en 413 stands y
+la revisión compara ese conjunto con lo que ya hay en la app. Así, si la app
+tiene datos de LEMD de ambas PDC, no se proponen bajas falsas de los stands de
+la otra carta. Si solo se carga una PDC, los stands de la otra aparecen como
+bajas o altas según lo que haya guardado.
+
+### Formato GRPlugin admitido (guía GRPlugin, apartado 3.6)
+
+Cada bloque empieza en una línea `STAND:` y termina en una línea en blanco o en
+el siguiente bloque. Se toleran CRLF/LF, BOM, espacios al final y comentarios
+`//`, `#`, `;`, `{`, `}`, `/` y `/* ... */`.
+
+Líneas soportadas (todas las del apartado 3.6):
+
+- `STAND:ICAO:Nombre:Lat:Lon:Radio` (área circular) o `STAND:ICAO:Nombre` con
+  líneas `COORD` (versión 2, polígono; el centro del mapa es la media de los
+  vértices).
+- `COORD:Lat:Lon`, `HEADING:grados[:tolerancia]` (tolerancia 20 por defecto),
+  `MANUAL`, `AREA`, `COPY`.
+- `USE` (A, B, C, H, I, M, P, T), `WTC` y `NOTWTC` (L, M, H, J), `SCHENGEN`,
+  `NON-SCHENGEN`, `ENGINETYPE` y `NOTENGINETYPE` (E, J, P, R, T).
+- `ATYP`, `NOTATYP`, `CALLSIGN`, `NOTCALLSIGN`, `ADEP`, `NOTADEP`, `VIA`,
+  `NOTVIA` (listas separadas por comas; `REMARKS` y `NOTREMARKS` separan sus
+  textos por `:` y pueden repetirse).
+- `WINGSPAN`, `LENGTH`, `HEIGHT`, `MTOW`: `Max` o `Min:Max` (según la guía; los
+  dos valores de un `WINGSPAN:a:b` son mínimo y máximo, no envergadura y
+  longitud). `CODE:Max` o `CODE:Min:Max` (A-F). `PRIORITY:-3..3`.
+- `BLOCKS:Stands` (sin umbral): stands **incompatibles** con este stand; se
+  importan en su lista de incompatibilidades (igual que las INCOMP. del AIP) y se
+  exportan como `BLOCKS:Stands`.
+  `BLOCKS:Stands:EnvergaduraOCódigo[:Longitud]` (con umbral): incompatibles solo
+  cuando la aeronave en este stand supera esa envergadura (metros o letra A-F) y,
+  si se indica, la longitud; se guardan aparte como bloqueos condicionales.
+  En las listas de incompatibilidades (INCOMP. del AIP, `BLOCKS` sin umbral y
+  campo Incompatibilidades) los designadores se separan por comas o guiones:
+  `50-52` son dos stands independientes (50 y 52), no un rango. Un designador
+  del aeropuerto que lleva guion (p. ej. `PE-15` en LEMD) se conserva entero.
+- `LIMITS:Stands:EnvergaduraOCódigo:Limitado[:Longitud:LongitudLimitada]`:
+  límites de tamaño que este stand impone a otros stands.
+- `GROUP:Nombre:Item:Item...`: se expande al importar en las listas que usan
+  `GROUP_Nombre` y se guarda para volver a escribirlo al exportar.
+- `STANDLIST:ICAO:CallsignList:Puntos:StandList`: se guarda por aeropuerto en
+  `grplugin-global.json` y se reescribe al exportar.
+- `COPY`: el siguiente `STAND` hereda los campos del bloque anterior salvo
+  ADEP/NOTADEP, CALLSIGN/NOTCALLSIGN, REMARKS/NOTREMARKS, VIA/NOTVIA y
+  SCHENGEN/NON-SCHENGEN, como indica la guía.
+
+Valores por defecto si el campo falta (según la guía): `USE` vacío = todas las
+categorías, `WTC` vacío = todas, `PRIORITY` 0 (neutral), sin límites de tamaño
+(`null`), `schengen = cualquiera`. El radio por defecto es 32 m.
+
+- Las líneas desconocidas avisan con línea e ICAO y se ignoran.
+- Los valores inválidos generan un error con la línea; el stand se devuelve
+  parcial con el resto de campos válidos y el campo erróneo no sobrescribe al
+  fusionar (tampoco los campos ausentes).
+- `WTC` con letras desconocidas (p. ej. `WTC:MHC` en LECM) avisa pero se
+  conserva tal cual. El radio admite decimales y erratas de cierre (`20´`), y se
+  redondea a entero.
+- Ficheros reales del proyecto: `GRPlugin/LECB/GRpluginStands.txt` (896 stands,
+  245 en LEBL, 89 líneas `STANDLIST`, 0 errores; un aviso por un `BLOCKS:19`
+  huérfano) y `GRPlugin/LECM/GRpluginStands.txt` (1078 stands, 410 en LEMD,
+  0 errores; dos avisos `WTC:MHC`). Ambos tienen 2 y 3 decimales en los segundos.
+  Todos los `BLOCKS` de los dos ficheros son sin umbral: son incompatibilidades
+  (LECB 359 y LECM 472 en total).
+
+### Edición individual
+
+El editor muestra todos los campos del stand, venga del AIP o de GRPlugin:
+
+- **AIP y posición**: designador, rampa, máx. aeronave (texto libre, también en
+  metros, con buscador de aeronaves por ICAO o nombre; ver más abajo), salida,
+  radio, latitud y longitud (decimales; se muestra su equivalencia AIP y
+  GRPlugin), incompatibilidades (INCOMP. del AIP y `BLOCKS` sin umbral del
+  GRPlugin).
+- **GRPlugin**: `USE`, `WTC`, `NOTWTC`, `ENGINETYPE`, `NOTENGINETYPE`,
+  `PRIORITY`, `CODE` mínimo y máximo se editan con **botones circulares
+  seleccionables** en una fila: varias letras a la vez en `USE` (A, B, C, H, I,
+  M, P, T), `WTC`/`NOTWTC` (L, M, H, J) y `ENGINETYPE`/`NOTENGINETYPE` (E, J, P,
+  R, T), y una sola opción en `PRIORITY` (−3 a +3) y `CODE` (— sin código y A–F).
+  Justo debajo de cada uno de estos campos aparece su **leyenda**: el
+  significado de cada letra o valor (en `CODE`, el límite de envergadura OACI
+  de cada letra; en `PRIORITY`, de mínima a máxima prioridad, con 0 neutra) y
+  una pista de uso (por ejemplo «Vacío = todas las categorías»). También
+  Schengen, `HEADING`, `MANUAL`, `AREA`, `ATYP`, `NOTATYP`,
+  `WINGSPAN`/`LENGTH`/`HEIGHT`/`MTOW` mínimos y máximos, `CALLSIGN`,
+  `NOTCALLSIGN`, `ADEP`, `NOTADEP`, `VIA`, `NOTVIA`, `REMARKS`, `NOTREMARKS`,
+  filas de `BLOCKS` con umbral (la envergadura o código es obligatoria; los
+  `BLOCKS` sin umbral se editan en Incompatibilidades), `LIMITS` (añadir/quitar)
+  y vértices `COORD` (si hay vértices, el área se exporta como polígono).
+- **Buscador de aeronaves**: el campo Máx. aeronave admite escribir cualquier
+  valor (ICAO, nombre o metros como `30 m`) y, al enfocarlo o escribir, muestra
+  sugerencias de la base FAA por código ICAO o por fabricante/modelo (`A320`,
+  `Airbus`, `737`, `Cessna 172`…). Se navega con flechas, `Enter` elige la
+  sugerencia y `Esc` cierra la lista; el texto libre nunca se bloquea. El mismo
+  buscador está en la edición masiva.
+- **Leyendas de cada campo**: la leyenda de cada caso está justo debajo de su
+  fila de círculos, no en un bloque aparte. En `CODE` las letras A–F son el
+  código de referencia OACI (la guía de GRPlugin indica que solo aplica límites
+  de envergadura): A hasta 15 m, B 15–<24 m, C 24–<36 m, D 36–<52 m, E 52–<65 m
+  y F 65–<80 m; «—» deja el código vacío. En `PRIORITY`, −3 es la mínima
+  prioridad (se asigna la última), 0 la neutra por defecto y +3 la máxima (se
+  asigna primero).
+
+Al guardar se validan rangos, letras permitidas, mínimo ≤ máximo, mínimo sin
+máximo (no se puede exportar), designador único y sin `:`, coordenadas, etc.
+WTC solo admite L, M, H y J según la guía. El stand editado conserva `id`,
+`icao`, `origen`, `aipOriginal` y `grpluginOriginal`.
+
+Los ficheros `stands.json` y `grplugin-original.json` guardados con la Fase 2 se
+migran automáticamente al cargarlos (`nonSchengen` → `schengen`, `notadep` →
+`notAdep`, `wingspan`/`length` → `wingspanMax`/`lengthMax`; `0` pasa a "sin
+límite"). Los `BLOCKS` sin umbral guardados en `blocks` (interpretación de la
+Fase 3) pasan a `incompatibilidades`, tanto en `stands.json` como en
+`grplugin-original.json`. Al cargar, las listas de incompatibilidades guardadas
+se normalizan con la regla de comas o guiones (así `50-52` pasa a `50` y `52`).
+Los valores guardados se conservan tal cual.
+
+### Filtros de la lista y del mapa
+
+Los filtros de la cabecera de la lista actúan a la vez sobre la tabla y sobre el
+mapa: solo quedan visibles los marcadores que cumplen todos los filtros.
+
+- **Rampa** y **Máx. aeronave**: valores del AIP (se recalculan con los datos).
+- **Salida**: Autónoma, Remolcada, Ambas o Desconocida.
+- **Schengen**: Todos, Cualquiera, Schengen o No Schengen (campo `schengen`).
+- **Admite WTC**: stands que permiten esa categoría (`L`, `M`, `H` o `J`);
+  un `WTC` vacío significa todas.
+- **Admite USE**: stands que permiten esa categoría (`A`, `B`, `C`, `H`, `I`,
+  `M`, `P` o `T`); un `USE` vacío significa todas.
+- **Prioridad**: valor exacto de `PRIORITY`, de −3 a +3 (incluido 0).
+- **CALLSIGN**: texto que debe aparecer en algún elemento de la lista `callsign`
+  del stand, sin distinguir mayúsculas (por ejemplo `IBE` o `RYR`). Vacío o
+  solo espacios no filtra.
+- **NOTADEP**: texto que debe aparecer en algún elemento de la lista `notAdep`
+  del stand, sin distinguir mayúsculas (por ejemplo `EG` o `LE`). Vacío o solo
+  espacios no filtra.
+
+Los filtros se combinan entre sí y **Limpiar** los quita todos. La selección
+múltiple y el modo masivo siguen funcionando con filtros activos: el rectángulo
+solo selecciona los marcadores visibles.
+
+### Edición masiva (Fase 4)
+
+Pensada para aplicar los mismos valores a muchos stands a la vez:
+
+- **Modo edición masiva** (botón interruptor de la barra superior): activa el
+  dibujo de un rectángulo con Leaflet-Geoman sobre el mapa. Se puede **arrastrar**
+  con el botón izquierdo o usar el clic-clic nativo de Geoman (primer clic en una
+  esquina y segundo clic en la opuesta). Al soltar, se seleccionan y resaltan los
+  marcadores visibles que quedan dentro del rectángulo y se abre el panel.
+  Mientras el modo está activo el mapa no se arrastra para encuadrar; se sale
+  pulsando otra vez el botón.
+- **Selección múltiple en la lista**: clic normal selecciona uno; `Ctrl`/`Cmd` +
+  clic añade o quita filas; `Mayús` + clic selecciona el rango entre el ancla y la
+  fila pulsada (en el orden y con los filtros actuales). La selección se
+  sincroniza con el mapa y el botón **Editar selección (N)** de la cabecera de la
+  lista abre el panel para las filas marcadas.
+- **Panel de campos comunes** (solo se aplican los campos con su casilla
+  marcada; los demás se conservan): `USE`, `WTC`, `PRIORITY`, `CALLSIGN`,
+  Schengen (`schengen` en el modelo), `NOTADEP`, `WINGSPAN máximo`, `LENGTH
+  máximo`, `Radio`, `Salida` y `Máx. aeronave`. `USE`, `WTC` y `PRIORITY` usan
+  los mismos **botones circulares con leyenda** que el editor individual: `USE`
+  y `WTC` admiten varias letras (sin ninguna = vacío), `PRIORITY` una sola
+  opción de −3 a +3 y, si los stands seleccionados tienen valores distintos, no
+  hay ninguna marcada hasta elegir. Los círculos están deshabilitados hasta
+  marcar la casilla del campo; al marcarla se habilitan y se aplica solo lo
+  marcado. La leyenda de cada caso queda justo debajo de su fila. No son
+  editables en modo masivo: **designador, latitud, longitud e
+  incompatibilidades**. Los campos que no están en el panel (resto de GRPlugin,
+  bloqueos, etc.) tampoco se tocan.
+  El botón inferior indica **«Aplicar a N stands seleccionados»**.
+- **Validación y guardado**: las mismas reglas que la edición individual (letras
+  de `USE`/`WTC`, `PRIORITY` entero de −3 a 3, radio y límites de 0 a 999.9 m,
+  listas sin `,` ni `:`, salida válida) más la coherencia de `WINGSPAN máximo` /
+  `LENGTH máximo` con los mínimos existentes de cada stand. `WINGSPAN máximo` y
+  `LENGTH máximo` vacíos quitan el límite. Si hay errores no se guarda nada y se
+  listan en el panel; si todo es válido se escribe `stands.json` igual que en la
+  edición individual y se conservan `id`, `origen`, `aipOriginal` y
+  `grpluginOriginal`. La selección y el modo masivo se mantienen tras aplicar.
+  Los campos se guardan con los nombres actuales del modelo (`schengen`,
+  `notAdep`, `wingspanMax`, `lengthMax`).
+
+Criterio de aceptación comprobado con LEMD: seleccionar 10 stands con el
+rectángulo (o con `Mayús` + clic en la lista), marcar `USE`, escribir `H` y
+pulsar «Aplicar a 10 stands seleccionados» deja 10 stands con `USE=H` en
+`stands.json` y 403 sin cambios.
+
+### Aeronave máxima, USE y WINGSPAN desde el AIP (Fase 4.7)
+
+Al añadir un stand desde el AIP (primera carga o alta en una revisión):
+
+- **Máx. aeronave**: se guarda el valor de la columna `MAX ACFT` / `MAX_ACFT`
+  tal cual (códigos ICAO, combinaciones como `B744/A346` o valores en metros
+  como `30 m (4)` o `D = 23 m`).
+- **Ancho, largo y alto del AIP**: se escriben en los campos GRPlugin
+  `wingspanMax`, `lengthMax` y `heightMax` del stand. Si el AIP da metros
+  explícitos se guardan en `aipOriginal.wingspanM`, `aipOriginal.lengthM` y
+  `aipOriginal.heightM` y mandan sobre la tabla FAA:
+  - **Envergadura (ancho)**: `MAX ACFT` en metros o `MAX SPAN`, `Max Span`,
+    `MAX WINGSPAN`, `MAX DIM`, `ENVERGADURA MAX` o `D = … m` en las
+    observaciones.
+  - **Largo**: `MAX LEN`, `MAX LENGTH`, `LONGITUD MAX`, `LONITUD MAX` o `LARGO`
+    en las observaciones o en `MAX ACFT`.
+  - **Alto**: `MAX HEIGHT`, `MAX HGT`, `ALTURA MAX` o `ALTO` en las
+    observaciones o en `MAX ACFT`.
+  Si una medida no viene en metros, se busca el máximo en la base FAA para
+  todos los códigos ICAO de `MAX ACFT`: envergadura mayor entre todos los
+  códigos y entre con y sin winglets, longitud y altura de cola. El resultado
+  se guarda sin redondear; el redondeo al alza se aplica al exportar.
+- **USE desde las observaciones**: si el texto del stand contiene `HEL`,
+  `HELICÓPTERO(S)` o `HELICOPTER(S)` se pone `H`; `GA`, `AVIACIÓN GENERAL` o
+  `GENERAL AVIATION` → `P`. También se reconocen otros usos de la guía:
+  `MILITAR`/`MILITARY`/`MIL` → `M`, helicópteros militares → `I`,
+  `CARGA`/`CARGO` → `C`, aviación de negocios/corporativa → `B`, aviación
+  comercial/airlines → `A` y cisternas/tankers → `T`. Si no aparece ninguno, el
+  `USE` queda vacío (todas las categorías). El texto se busca en las
+  observaciones completas y en `MAX ACFT` (p. ej. `HEL MAX LEN 19.50 m` → `H`).
+- **Columnas de observaciones**: los parsers HTML y PDF reconocen `OBSERVACIONES`,
+  `REMARKS` y `RMK` como cabecera de observaciones.
+
+**Medidas comunes AIP y GRPlugin (ancho, largo y alto)**:
+
+- Al **importar GRPlugin** sobre stands existentes (estrategias `fusionar` o
+  `reemplazar`), o al **cargar AIP** sobre stands que ya tienen datos GRPlugin,
+  se comparan `WINGSPAN`, `LENGTH` y `HEIGHT` del stand con los de la otra
+  fuente para cada designador.
+- Si las dos fuentes tienen valor y **difieren, predomina el mayor** y se notifica
+  la diferencia: en el registro del panel, en un aviso/toast de la importación y
+  en `logs/{ICAO}-parseo.log` (`AVISO medidas` en GRPlugin; `AVISO` en AIP). El
+  mensaje indica el stand, la medida, los dos valores y el mayor aplicado. Si
+  solo una fuente tiene la medida, se escribe sin aviso.
+- El dato queda siempre en los campos GRPlugin del stand (`wingspanMax`,
+  `lengthMax`, `heightMax`). En la carga de AIP que solo actualiza medidas sin
+  cambios de campos AIP el estado sigue siendo «sin cambios» y se guarda
+  `stands.json` igualmente. La estrategia `solo-nuevos` no toca stands existentes.
+- `MTOW` no se deduce del AIP: sigue siendo un campo solo de GRPlugin.
+
+Al **exportar a GRPlugin**, `WINGSPAN`, `LENGTH` y `HEIGHT` se escriben siempre
+en metros:
+
+1. Se toma el **valor mayor** entre el campo GRPlugin del stand y lo que aporta
+   el AIP: sus metros explícitos (`MAX ACFT`, `MAX SPAN`/`LEN`/`HEIGHT`) o, si no
+   los hay, la tabla FAA para todos los códigos ICAO de `MAX ACFT` (envergadura
+   con y sin winglets, longitud y altura de cola).
+2. Las medidas máximas se **redondean al alza a metros enteros** al exportar
+   (`34.11 → 35`, `23.5 → 24`, `79.8 → 80`); los campos guardados conservan el
+   valor sin redondear. Los mínimos (`WINGSPAN:Min`, etc.) no se redondean.
+3. Si `MAX ACFT` se cambió en la app, una medida que era del AIP anterior se
+   recalcula con el valor nuevo; un valor GRPlugin o manual se conserva si es
+   mayor.
+4. Sin base FAA local solo se pueden usar los metros explícitos del AIP; si no
+   hay, no se escribe la medida. Si un código no está en la base se ignora.
+
+En LEMD los PDF actuales traen `MAX ACFT` como `–` en todos los stands, por lo
+que no se generan medidas salvo que se editen los campos o se importe de GRPlugin.
+
+### Exportación GRPlugin
+
+No hay carpeta de exportación por defecto. La primera vez que se exporta, la
+app pide elegir una carpeta con el diálogo nativo y la guarda en
+`data/configuracion.json`; si se cancela, no se exporta ni se guarda nada. La
+barra de herramientas muestra la carpeta configurada y permite cambiarla cuando
+se quiera. Cada exportación crea la subcarpeta `{ICAO}` dentro de la carpeta
+elegida y escribe `{ICAO}-stands-YYYYMMDD-HHmmss.txt` y
+`{ICAO}-stands-latest.txt` en ella. Los datos internos de la app siguen en
+`userData/standdeck/data/`.
+
+El fichero exportado contiene una cabecera en comentarios, los `GROUP` si los
+hay, un bloque por stand (en el orden de la lista actual) y las `STANDLIST` del
+aeropuerto al final. `WINGSPAN`, `LENGTH` y `HEIGHT` se calculan en metros con
+el valor mayor entre AIP y GRPlugin y se redondean al alza como se describe en
+«Aeronave máxima, USE y WINGSPAN desde el AIP». Formato canónico: coordenadas
+GRPlugin con 3 decimales en los segundos (`DD.MM.SS.sss`; redondeo ±0,0005 s ≈
+0,015 m), radio entero y números sin ceros sobrantes. Los segundos decimales del AIP se pasan tal cual:
+`402738.99N 0033400.45W` → `N040.27.38.990 W003.34.00.450`. Las líneas con
+valores por defecto (`USE`/`WTC` vacíos, `PRIORITY:0`,
+sin rangos, etc.) se omiten; `HEADING` se escribe con tolerancia explícita. Las
+comillas de cierre del radio, los `BLOCKS` huérfanos y los comentarios del
+original no se exportan. Las incompatibilidades se exportan como `BLOCKS:Stands`
+(sin umbral) y cada bloqueo condicional como
+`BLOCKS:Stands:EnvergaduraOCódigo[:Longitud]`; un `BLOCKS` con umbral sin
+envergadura o código es un error de exportación. Probado con round-trip completo
+de los 245 stands de LEBL y los 410 de LEMD.
+
+### Exportación conjunta de varios aeropuertos (Fase 7)
+
+El botón **Exportar varios…** abre un diálogo para generar **un único fichero
+GRPlugin** con varios aeropuertos:
+
+- **Selección**: una casilla por FIR (`LECB` Barcelona, `LECM` Madrid, `GCCC`
+  Canarias) y una casilla por aeropuerto con datos guardados (los 31 del
+  catálogo más aeropuertos importados). Marcar una FIR selecciona sus
+  aeropuertos con datos; desmarcar un aeropuerto dentro de una FIR deja esa FIR
+  parcial (la casilla de la FIR queda sin marcar y el resumen cuenta los
+  aeropuertos reales). Los aeropuertos sin datos aparecen deshabilitados. El
+  diálogo muestra siempre cuántos aeropuertos y stands se van a exportar y
+  deshabilita **Aceptar** si no hay ninguno.
+- **Archivo**: se escribe en la **raíz de la carpeta de exportación elegida**
+  (no en subcarpetas por ICAO): `GRpluginStands-YYYYMMDD-HHmmss.txt` y la copia
+  `GRpluginStands-latest.txt` con el mismo contenido. Si no hay carpeta
+  configurada se pide con el diálogo nativo, igual que la exportación
+  individual.
+- **Contenido**: una sola cabecera con la lista de aeropuertos y sus counts,
+  los `GROUP` de todos los aeropuertos unidos por nombre y sin elementos
+  duplicados, los stands agrupados por aeropuerto (en orden de ICAO) con las
+  `STANDLIST` de cada aeropuerto justo después de sus stands. Las reglas de
+  formato, medidas y omisión de valores por defecto son las mismas que en la
+  exportación individual.
+- **Validación**: antes de escribir se ejecuta **Salud** de todos los
+  aeropuertos elegidos; si alguno tiene errores, no se escribe nada y el error
+  indica el aeropuerto (el diálogo de salud del aeropuerto se abre al revisarlo
+  en su pestaña). También se comprueba que cada stand pertenece al aeropuerto
+  indicado y que no hay aeropuertos repetidos. La exportación conjunta queda
+  anotada en `logs/{ICAO}-parseo.log` de cada aeropuerto incluido.
+- La exportación individual (`{carpeta}/{ICAO}/{ICAO}-stands-*.txt`) no cambia.
+
+### Comprobación de cambios del AIP de todos los aeropuertos (Fase 8)
+
+El botón **Comprobar AIP de todos** lanza una comprobación de solo lectura de
+todos los aeropuertos con stands guardados (del catálogo o importados):
+
+- Si el aeropuerto tiene URL del AIP recordada (`aip-url.json`), descarga y
+  parsea sus documentos con el mismo parser y calcula la revisión con
+  `calcularRevisionAip`, igual que una recarga normal, pero **sin guardar nada**
+  (no escribe `stands.json`, `aip-original.json` ni la caché de pendientes).
+- Cada aeropuerto queda en uno de estos estados: **Con cambios** (con el
+  recuento de campos, altas y bajas), **Sin cambios**, **Sin URL** (no hay URL
+  recordada), **Sin datos** (tiene URL pero no stands) o **Error** (fallo de
+  descarga, HTTP, parseo o fichero dañado, con el mensaje).
+- El diálogo muestra un resumen con los cinco recuentos y la lista de
+  aeropuertos con su FIR, stands guardados y detalle. Solo los aeropuertos con
+  cambios tienen botón **Revisar**: al pulsarlo se selecciona ese aeropuerto y
+  se ejecuta su recarga normal desde la URL recordada, que abre el diálogo de
+  revisión para aplicar o descartar los cambios.
+- La comprobación deja constancia en `logs/{ICAO}-parseo.log` de los
+  aeropuertos con cambios, sin cambios o error; no toca los datos.
+
+### Revisión de cambios del AIP (Fase 3.5)
+
+Al recargar el AIP de un aeropuerto que ya tiene `stands.json` se compara el
+AIP nuevo con el estado actual y con el último `aip-original.json`:
+
+- **Campos modificados** (solo si el AIP cambió el campo): `rampa`, `máx.
+aeronave`, `salida`, `incompatibilidades` y `posición` (lat/lon, con tolerancia
+~0,1 m). Si el valor actual coincide con el del AIP anterior, la casilla llega
+marcada. Si el usuario lo editó en la app (o el stand solo venía de GRPlugin y
+no hay AIP anterior), es un **conflicto**: se marca «editado en la app», la fila
+se resalta y la casilla llega sin marcar para no pisar la edición.
+  - Un campo que el AIP no cambia nunca se lista, aunque la app tenga otro valor.
+  - Los campos GRPlugin (USE, WTC, PRIORITY, BLOCKS...) no se comparan ni se
+    tocan, salvo las medidas comunes de ancho, largo y alto, que se actualizan con
+    el valor mayor y aviso de diferencia (ver «Medidas comunes AIP y GRPlugin»).
+- **Nuevos en el AIP**: stands que no existían en el estado ni en el AIP anterior.
+  Si se marcan se añaden con los valores GRPlugin por defecto.
+- **Desaparecen del AIP**: stands con `origen` `aip` o `mixto` que ya no están en
+  el documento. Si se marcan se eliminan; si no, se conservan. Los stands que
+  solo vienen de GRPlugin nunca se proponen como baja.
+- **Omitidos**: stands eliminados en la app que siguen en el AIP. No se vuelven a
+  añadir.
+
+El diálogo muestra una fila por stand; cada cambio indica el valor actual de la
+app y el del AIP nuevo con etiquetas «App» y «AIP» (prevalece el AIP). Permite
+marcar/desmarcar cada cambio, «Marcar todo» y «Desmarcar todo», y muestra cuántos
+cambios hay marcados. «Aplicar seleccionados» guarda
+`stands.json` y `aip-original.json` (el `aipOriginal` de cada stand pasa a ser
+el del AIP nuevo), borra el pendiente de la caché y escribe una línea JSONL en
+`logs/cambios.log` con los campos aplicados, altas, bajas y descartados. Si la
+escritura de `stands.json` falla se restaura `aip-original.json` y no se cambia
+nada en memoria.
+
+«Cancelar» o Esc descartan la revisión: no se modifica `stands.json` ni
+`aip-original.json`, se borra el documento pendiente y se anota en el log. Si
+al recargar el mismo AIP no hay ningún cambio, se actualiza `aip-original.json`
+y se avisa («El AIP de X no tiene cambios»).
+
+Probado con LEPA (HTML: 164 stands → AIP modificado con 6 campos, 1 alta, 2
+bajas), con LEMD (PDF PDC 1 → PDC 2: 192 altas y 221 bajas) y con un campo
+editado en la app que el AIP cambia (conflicto). La carga conjunta de las dos
+PDC de LEMD (413 stands) se compara con el estado existente sin bajas falsas.
+
+### Mejoras de edición y revisión (Fase 4.5)
+
+- **Seleccionar visibles y edición masiva**: el botón **Seleccionar visibles (N)**
+  de la cabecera de la lista selecciona todos los stands filtrados/visibles y
+  sincroniza lista y mapa; **Editar selección (N)** abre el panel masivo para
+  ellos.
+- **Historial, copias y deshacer**: antes de cada guardado con cambios se guarda
+  una copia del `stands.json` anterior en `data/{ICAO}/historial/*.json` (máximo
+  20 copias, las más antiguas se podan). **Historial (N)** lista las copias con
+  fecha y motivo; **Restaurar** consume esa copia y respalda antes el estado
+  actual con motivo «Antes de restaurar…». **Deshacer** (o `Ctrl/Cmd+Z` fuera de
+  los diálogos y de los campos de texto) consume la copia más reciente, por lo
+  que se puede ir deshaciendo hacia atrás. El diálogo de historial muestra
+  además los **movimientos** (guardados, deshechos y restauraciones) de
+  `data/{ICAO}/historial-movimientos.json` (máximo 200). El reset del aeropuerto
+  borra el historial y los movimientos; eliminar el aeropuerto borra todo.
+- **Tabla a la izquierda y redimensionable**: la tabla de stands queda a la
+  izquierda del mapa (ancho inicial 540 px). El divisor entre ambos se arrastra
+  para cambiar el ancho de la tabla y del mapa (mínimo 340 px de tabla y 320 px
+  de mapa); con el divisor enfocado, las flechas lo mueven (Mayús = 64 px) y el
+  doble clic restablece 540 px. El ancho elegido se recuerda en el
+  almacenamiento local.
+- **Salud del aeropuerto**: botón **Salud (N)** (en rojo si hay errores) con el
+  resumen de errores y avisos. Los errores (rangos mínimos/máximos incoherentes,
+  `PRIORITY` fuera de rango, coordenadas o radio inválidos, `BLOCKS`/`LIMITS`
+  incoherentes, designador duplicado, etc.) **bloquean la exportación**: al
+  pulsar Exportar se abre este panel y no se escribe nada. Los avisos (referencias
+  a stands inexistentes, conflictos de listas, posición duplicada, etc.) se
+  muestran para revisarlos. Cada problema tiene un botón **Editar stand**.
+  Avisos añadidos en la Fase 9 (no bloquean la exportación): **`BLOCKS` no
+  recíprocos** (A bloquea a B pero B no bloquea a A; solo si B existe y no es
+  A), **`LIMITS` contradictorios** (envergadura limitada en metros o código
+  A–F menor que el mínimo del otro stand, o longitud limitada menor que su
+  mínimo) y **`LIMITS` mutuos** (A y B se limitan entre sí; se avisa una vez).
+  No se miden solapes geométricos.
+- **Recordar URL del AIP y recargar**: al cargar el AIP desde URL se guardan las
+  URL en `data/{ICAO}/aip-url.json`. El diálogo de URL se abre con ellas y
+  **Recargar AIP** vuelve a cargarlas con un clic (si no hay URL recordadas queda
+  deshabilitado). El reset conserva estas URL.
+- **Restaurar originales AIP/GRPlugin**: el editor muestra los campos que
+  difieren del original, agrupados por fuente (AIP y GRPlugin), con
+  **Restaurar** por campo o por fuente. En la barra superior, **Restaurar
+  originales** restaura en masa los stands visibles/filtrados (según las casillas
+  AIP/GRPlugin). Si hay designador duplicado se bloquea toda la restauración. En
+  stands mixtos, la posición y las incompatibilidades se comparan/restauran solo
+  desde el AIP; el resto de campos GRPlugin se conserva al restaurar el AIP.
+- **Geometría en el mapa**: selecciona un único stand y pulsa **Geometría** (o
+  «Geometría» en su popup). El centro se mueve con un marcador arrastrable y el
+  radio con un tirador al este, un círculo o el campo **Radio**; también se puede
+  **Dibujar COORD** con un polígono Leaflet-Geoman (clic en los vértices y clic en
+  el primero o doble clic para cerrar), editar sus vértices y **Usar círculo**
+  para volver al área circular. **Aplicar geometría** valida y guarda con
+  historial. **Cancelar** o salir del modo descarta los cambios.
+- **Búsqueda rápida por designador**: el buscador superior selecciona y centra al
+  instante el primer stand que coincide; si estaba oculto por los filtros, los
+  limpia. `Enter` recorre las coincidencias siguientes, la lista ofrece
+  sugerencias (`datalist`) y `Ctrl/Cmd+F` enfoca el buscador.
+- **Mapa temático y leyenda dinámica**: el selector de la leyenda permite
+  `Según filtro activo` (automático: Schengen → prioridad → WTC → USE → salida)
+  o un tema explícito (salida, Schengen, prioridad, WTC, USE). Los marcadores se
+  colorean por ese campo (WTC y USE se calculan con todos los stands para no
+  cambiar al filtrar) y la leyenda solo muestra las categorías visibles.
+
+### Base de datos de aeronaves (FAA Aircraft Characteristics Database)
+
+La app incorpora una base local con las características de aeronaves que publica
+la FAA en su Aircraft Characteristics Database (dominio público):
+`https://www.faa.gov/airports/engineering/aircraft_char_database`.
+
+- **Descarga y parser** (`src/main/aircraft-db.ts`): descarga el libro Excel y lo
+  parsea con SheetJS (`xlsx`). La página oficial enlaza el libro en
+  `/airports/engineering/aircraft_char_database/aircraft_data`, que la FAA sirve
+  como `.xlsx` aunque no tenga extensión; el enlace se descubre desde la página
+  y el patrón antiguo `.../media/FAA-Aircraft-Char-Database-v2-201810.xlsx` queda
+  como respaldo. Se lee la hoja `Aircraft Database` (o `ACD_Data` en la versión
+  actual, o cualquier hoja con columna `ICAO Code`). Las columnas se localizan
+  por el texto de la cabecera (sin distinguir mayúsculas ni tildes), no por
+  posición: `ICAO Code`, `Manufacturer`, `Model` (prefiere `Model_FAA`),
+  `Wingspan` (sin/con winglets), `Length`, `Tail Height`, `ICAO WTC`, `FAA WTC`
+  (o `FAA_Weight`), `MTOW` y `Approach Speed`. Si falta una columna opcional el
+  campo queda `null` y se registra un aviso; si falta `ICAO Code` se lanza un
+  error controlado.
+- **Conversión y normalización**: pies → metros (× 0,3048, 2 decimales) y
+  libras → kg (× 0,453592, entero); `ICAO WTC` se normaliza a `L`/`M`/`H`/`J`
+  (`Light`/`Medium`/`Heavy`/`Super`); valores ambiguos como `Light/Medium`
+  quedan `null` con aviso. Se ignoran filas vacías o sin código ICAO; si un
+  código se repite se conserva la última fila y se registra un aviso. El modelo
+  resultante está indexado por código ICAO (`B738`, `A320`, `A388`…). En la
+  versión actual de la FAA, `B738` queda con `wingspanM = 34.32` (112,6 ft sin
+  winglets), `wingspanWithWingletsM = 35.78` (117,4 ft con winglets),
+  `lengthM = 39.47`, `wtcIcao = M` y `mtowKg = 79016`.
+- **Almacenamiento**: `data/aircraft-db.json` y `data/aircraft-db.version.json`
+  (fecha `Last updated` de la FAA, URL, `ETag` y `Last-Modified`), con escritura
+  atómica (`*.tmp` + `rename`). La base se mantiene en memoria en el proceso
+  principal. La versión pospuesta se guarda en `data/aircraft-db.postponed.json`.
+- **Al arrancar** (no bloqueante): si no hay base local se descarga y guarda en
+  silencio (sin pop-up). Si ya hay base local se consulta la página oficial y se
+  hace `HEAD` al libro para leer `ETag`/`Last-Modified` (timeout total de 5 s, un
+  intento; se compara por fecha ISO y, si coincide, por `ETag`). Si la FAA tiene
+  una fecha más reciente aparece el pop-up modal «Nueva versión de la base de
+  datos de aeronaves» con las dos fechas, **Actualizar ahora** (indicador de
+  progreso, descarga y parsea, sustituye la base local y muestra el toast «Base
+  de datos de aeronaves actualizada»; si falla muestra el error y permite
+  reintentar o cancelar) y **Más tarde** (no vuelve a preguntar en la misma
+  sesión). La casilla «No volver a avisar hasta la próxima versión» guarda la
+  versión pospuesta para no preguntar por ella en próximos arranques. Sin
+  conexión o con error HTTP la app arranca igualmente, sin errores al usuario, y
+  anota el aviso en `logs/aircraft-db.log`.
+- **Barra de herramientas**: debajo de las acciones de la cabecera, la barra
+  `Base de aeronaves FAA` muestra la fecha de la versión y el número de
+  aeronaves de la base local (`07/01/2025 · 388 aeronaves`), o «Sin base
+  local». La insignia refleja el estado: «Descargando…» mientras llega la base
+  inicial, «Comprobando…», «Al día», «Nueva versión disponible» (con la fecha
+  FAA en el título), «Actualizada», «Sin conexión» si falla la comprobación o
+  la descarga inicial, «Actualizando…» mientras se fuerza la descarga y «Error al
+  actualizar» si falla. El botón **Actualizar base de aeronaves** (o **Descargar
+  base de aeronaves** si no hay base local) deshabilita el botón, muestra el
+  indicador de progreso y llama a `aircraftDb.update()` para descargar, parsear
+  y guardar la base aunque ya exista; al terminar actualiza fecha, número y
+  estado, muestra el toast «Base de aeronaves actualizada» y lo anota en el
+  registro. Si la actualización se lanza desde el pop-up, la barra también se
+  actualiza al recibir el evento del proceso principal.
+- **API e IPC**: canales `aircraft-db:get`, `aircraft-db:estado`,
+  `aircraft-db:check-update`, `aircraft-db:update` y `aircraft-db:postpone`; el
+  preload los expone en `window.standdeck.aircraftDb` y en el alias
+  `window.api.aircraftDb`. El proceso principal avisa al renderer con los
+  eventos `aircraft-db:update-available` (nueva versión) y `aircraft-db:estado`
+  (resultado de la comprobación de arranque, descarga inicial o actualización),
+  y guarda el último estado para responder a `aircraftDb.estado()` si la ventana
+  se recarga.
+- **Log**: `logs/aircraft-db.log` (JSONL) con una línea por evento
+  (`descarga-inicial`, `comprobacion-version`, `actualizacion`, `posposicion`,
+  `warning` y `error`).
+- **Uso de la base**: el buscador de **Máx. aeronave** y el cálculo de
+  `WINGSPAN`, `LENGTH` y `HEIGHT` (Fases 4.7 y 4.10) ya usan esta base. Rellenar
+  automáticamente el `wtc` de los stands con la base FAA está previsto para la
+  Fase 6; por ahora `wtc` se edita a mano.
+
+### Dónde están los datos
+
+Todo vive en `userData/standdeck/` (`%APPDATA%/StandDeck/`
+en Windows; la ruta exacta se ve en «Abrir carpeta de datos»). En la **versión
+portable de Windows**, `userData` es la subcarpeta `Datos` junto al `.exe`: los
+datos quedan en `Datos\standdeck\` (la aplicación guarda ahí también
+la caché de Chromium: `Cache`, `Local Storage`, etc.). Si `Datos` no se puede
+crear, se usa `%APPDATA%\StandDeck\standdeck`.
+
+Al arrancar, si existe la carpeta antigua `parking-aip-grplugin` y no la nueva
+`standdeck`, la aplicación la renombra a `standdeck` (en el portable:
+`Datos\parking-aip-grplugin` → `Datos\standdeck`). También migra los datos de
+la versión anterior (`%APPDATA%\Parking AIP GRPlugin\parking-aip-grplugin` en
+Windows, o la carpeta equivalente de macOS/Linux) a la carpeta nueva. Así
+cualquier instancia de la aplicación conserva sus datos. Si ya hay datos en la
+carpeta nueva, no se toca la antigua.
+
+```
+standdeck/
+  data/
+    aircraft-db.json         base de datos FAA de características de aeronaves (indexada por ICAO)
+    aircraft-db.version.json versión local: fecha "Last updated", URL, ETag y Last-Modified
+    aircraft-db.postponed.json  versión que el usuario pospuso (no volver a avisar)
+    configuracion.json       configuración global: carpeta de exportación elegida
+    {ICAO}/
+      stands.json            estado actual (editado)
+      aip-original.json      último parseo AIP (solo lectura)
+      grplugin-original.json último GRPlugin importado por designador
+      grplugin-global.json   GROUP y STANDLIST del GRPlugin importado
+      aip-url.json           últimas URL del AIP usadas al cargar (para Recargar AIP)
+      historial/             copias automáticas previas a cada guardado (*.json, máx. 20)
+      historial-movimientos.json  histórico de guardados, deshechos y restauraciones (máx. 200)
+  cache/
+    {ICAO}-aip-raw.html      último HTML cargado (con -1, -2... si fueron varios)
+    {ICAO}-aip-raw.pdf       último PDF cargado (con -1, -2... si fueron varios)
+    {ICAO}-aip-pendiente.pdf documentos de una recarga pendiente de revisión
+                             (con -1, -2... si fueron varios)
+  logs/
+    {ICAO}-parseo.log        cargas, importaciones, ediciones, exportaciones, revisiones del AIP, borrados, avisos y errores
+    cambios.log              JSONL con cada revisión del AIP aplicada (campos, altas, bajas y descartados)
+    aircraft-db.log          JSONL de descargas, comprobaciones de versión, actualizaciones, posposiciones y errores de la base FAA
+```
+
+Las escrituras son atómicas (fichero `*.tmp` + `rename`). Los errores de
+escritura se registran en `logs/{ICAO}-parseo.log` y se muestran en la interfaz.
+
+## Ejemplo de carga con datos reales
+
+1. Deja seleccionado **LEMD — Adolfo Suárez Madrid-Barajas**.
+2. Pulsa **Cargar AIP (URL)** y pega:
+
+   ```
+   https://aip.enaire.es/AIP/contenido_AIP/AD/AD2/LEMD/LE_AD_2_LEMD_PDC_1_en.pdf
+   ```
+
+   Resultado esperado: «221 stands parseados, 0 warnings, 0 errores», 221 filas
+   y 221 marcadores (68 autónomas, 148 remolcadas, 5 ambas). Para cargar
+   LEMD completo, pega las URL de PDC 1 y PDC 2 (una por línea): 413 stands.
+3. El AIP de LEPA se publica en HTML (164 stands):
+
+   ```
+   https://aip.enaire.es/AIP/contenido_AIP/AD/AD2/LEPA_LESJ/LE_AD_2_LEPA_LESJ_PDC_1_es.html
+   ```
+
+4. Para probar la importación GRPlugin: **Importar GRPlugin (.txt)** →
+   `GRPlugin/LECB/GRpluginStands.txt`, marca solo `LEPA`, estrategia *Fusionar*.
+   Resultado: «0 nuevos, 164 actualizados, 0 ignorados»; los campos AIP se
+   conservan y los GRPlugin pasan a los stands (`origen = 'mixto'`).
+5. Para editar: selecciona un stand y pulsa ✎ (o doble clic). Cambia, por
+   ejemplo, `PRIORITY`, `WTC`, `ADEP` y añade una incompatibilidad (`BLOCKS` sin
+   umbral) o un `BLOCKS` con umbral; pulsa **Guardar cambios**.
+6. Para exportar: pulsa **Exportar GRPlugin**. La primera vez elige la carpeta
+   de exportación; después se crea `{carpetaElegida}/LEPA/LEPA-stands-YYYYMMDD-HHmmss.txt`
+   y `LEPA-stands-latest.txt`. La carpeta se puede cambiar en la barra de
+   herramientas.
+7. Para eliminar un stand: selecciónalo y pulsa **Supr** (o la ✕ de la fila) y
+   confirma. **Reset aeropuerto** borra los stands y los originales GRPlugin;
+   **Eliminar aeropuerto** borra todos los datos del aeropuerto.
+
+## Empaquetado y distribución (Fase 5)
+
+La aplicación se empaqueta con `electron-builder` (configuración `build` de
+`package.json`). El proceso principal, el renderer y todas las librerías
+(Cheerio, pdfjs-dist, SheetJS, Leaflet…) van compilados por esbuild dentro de
+`dist/`, por lo que las librerías están en `devDependencies` y el paquete final
+solo contiene `dist/` (sin mapas de código) y `package.json` dentro de
+`app.asar`. El icono (`build/icon.png`, 512×512) se usa para generar los iconos
+de cada plataforma.
+
+| Comando | Plataforma | Salida en `release/` |
+| --- | --- | --- |
+| `npm run empaquetar` | La actual | Carpeta ejecutable (`win-unpacked/`, `mac/`, `linux-unpacked/`) sin archivo final |
+| `npm run dist` | La actual | Paquete de la plataforma actual (en Windows, el portable) |
+| `npm run dist:win` | Windows | `StandDeck <versión> Portable.exe` (portable, x64) |
+| `npm run dist:mac` | macOS | DMG y ZIP (x64 y arm64) |
+| `npm run dist:linux` | Linux | AppImage y deb (x64) |
+
+- Windows: solo se genera la **versión portable** (`build.win.target` =
+  `portable`, x64), un único `.exe` sin instalación (ver «Versión portable
+  (Fase 11)»).
+- macOS: `hardenedRuntime` activado; sin certificados de firma, los paquetes
+  salen sin firmar y sin notarizar (macOS pide abrirlos con clic derecho →
+  Abrir).
+- Linux: `category: Utility`, `maintainer` y `synopsis` definidos para el deb.
+- Los paquetes no se firman: no hay certificado configurado. Para firmar en
+  Windows/macOS hay que definir las variables de entorno de electron-builder
+  (`CSC_LINK`, `CSC_KEY_PASSWORD`, etc.) o configurar la firma en el CI.
+- macOS y Linux se compilan en su propio sistema operativo. El flujo de trabajo
+  `.github/workflows/empaquetar.yml` (GitHub Actions) compila y sube los
+  artefactos de las tres plataformas a mano (`workflow_dispatch`) o al publicar
+  un tag `v*`. En los tags, el flujo comprueba que el tag coincide con `VERSION`
+  (`v` + versión) y, si todo pasa, crea una Release de GitHub con nota generada
+  automáticamente, el portable de Windows y los paquetes de macOS y Linux.
+- Comprobado en Windows: `npm run empaquetar` y `npm run dist:win` terminan
+  correctamente; el ejecutable empaquetado
+  (`release/win-unpacked/StandDeck.exe`) arranca en modo diagnóstico,
+  carga el AIP de ejemplo, exporta a la carpeta indicada y genera
+  `LEMD-stands-*.txt` y `LEMD-stands-latest.txt`. El portable
+  `StandDeck 0.2.0 Portable.exe`, copiado a una carpeta temporal y
+  ejecutado en modo diagnóstico con `STANDDECK_DIAGNOSTICO_PORTABLE=1`, crea
+  `Datos\standdeck\` junto al `.exe`, carga el AIP de ejemplo y
+  exporta. macOS y Linux no se han podido compilar en este equipo (se compilan
+  en CI o en su sistema).
+
+### Versión portable (Fase 11)
+
+- **Compilación**: `npm run dist:win` genera el único ejecutable de Windows,
+  `StandDeck <versión> Portable.exe`. En `package.json`,
+  `build.win.target` tiene solo el objetivo `portable` (x64) y
+  `build.portable.artifactName` fija el nombre del archivo. No se genera
+  instalador.
+- **Sin instalación**: es un único `.exe`. Al abrirlo se descomprime en una
+  carpeta temporal y arranca; no crea accesos directos ni entrada de
+  desinstalación. El inicio tarda más porque se descomprime en cada arranque.
+- **Datos junto al ejecutable**: cuando la aplicación se ejecuta como portable
+  (`PORTABLE_EXECUTABLE_DIR`, que define el lanzador de electron-builder),
+  `src/main/main.ts` crea la carpeta `Datos` junto al `.exe` y redirige
+  `userData` a ella antes de arrancar. Todos los datos quedan en
+  `Datos\standdeck\` (stands, AIP, originales, historial, logs,
+  configuración y caché de Chromium). Para llevar la aplicación y sus datos a
+  otro equipo, copia el `.exe` y la carpeta `Datos`. La ruta se calcula en
+  `src/main/portable.ts` (`carpetaDatosPortable`).
+- **Carpeta sin permisos de escritura**: si `Datos` no se puede crear, la
+  aplicación muestra un aviso al arrancar y usa la carpeta normal del usuario
+  (`%APPDATA%\StandDeck\standdeck`).
+- **Otras plataformas**: macOS (DMG/ZIP con la `.app`) y Linux (AppImage/deb)
+  siguen igual; sus datos van a la carpeta de usuario de cada sistema.
+- **CI y Release**: el flujo de GitHub Actions sube el portable como artefacto
+  de Windows (`release/*.exe`) y lo incluye en la Release del tag, junto con
+  los paquetes de macOS y Linux. Los paquetes salen sin firmar.
+- **Diagnóstico**: `STANDDECK_DIAGNOSTICO=1 STANDDECK_DIAGNOSTICO_PORTABLE=1` usa
+  `Datos` junto al `.exe` portable en lugar de la carpeta temporal, para probar
+  el portable sin abrir ventana.
+
+### Versiones y publicación en GitHub (Fase 10)
+
+El proceso paso a paso para compilar y publicar una versión nueva está en
+[`COMPILAR_VERSION.md`](COMPILAR_VERSION.md), que incluye cómo se compila y
+publica la versión portable de Windows.
+
+- **Fuente única**: el archivo `VERSION` de la raíz contiene la versión
+  (`X.Y.Z`, con sufijo opcional como `-beta.1`). Para cambiar la versión se
+  edita solo ese archivo.
+- **Sincronización**: `scripts/version.mjs` (`npm run sincronizar-version`)
+  valida el formato y copia la versión a `package.json` y `package-lock.json`
+  (cabecera y `packages[""]`). `npm run build` (y por tanto `npm start`,
+  `npm run empaquetar` y `npm run dist*`, que compilan antes) lo ejecuta antes
+  de compilar, así que los paquetes de electron-builder y la app usan
+  siempre la misma versión.
+- **Al compilar**: esbuild inyecta `__VERSION_APP__` (declarada en
+  `src/types/globals.d.ts`) en el bundle del renderer, que la muestra en la
+  cabecera (`#version-app`, `v0.2.0`) y en el registro inicial
+  (`Iniciando aplicación (v0.2.0).`).
+- **Publicar una versión en GitHub** (sin firma de código ni
+  auto-actualización):
+  1. Cambia `VERSION` (por ejemplo a `0.3.0`) y sube el cambio a la rama
+     principal.
+  2. Crea y publica el tag: `git tag v0.3.0 && git push origin v0.3.0`.
+  3. El flujo `.github/workflows/empaquetar.yml` comprueba que el tag es
+     `v` + `VERSION`, ejecuta typecheck y tests en las tres plataformas,
+     empaqueta y crea la Release `v0.3.0` con el portable de Windows y los
+     paquetes de macOS y Linux en la página de Releases del repositorio.
+  Si el tag no coincide con `VERSION`, el flujo falla antes de empaquetar.
+  Lanzado a mano (`workflow_dispatch`), solo sube los artefactos, sin Release.
+- `npm test` no sincroniza `package.json`; si cambias `VERSION`, ejecuta antes
+  `npm run build` o `npm run sincronizar-version` (el CI lo hace siempre).
+
+### Limpieza de código (Fase 5)
+
+Se eliminaron restos de fases anteriores que ya no se usaban:
+
+- Carga de AIP de un solo documento por HTML o PDF (`cargarAipDesdeHtml`,
+  `cargarAipDesdePdf`), sustituida por la carga de varios documentos.
+- Lectura de la caché HTML (`cargarHTMLRaw`), sin uso.
+- El envoltorio `parsearAIP` (se usa `parsearAIPDetallado`).
+- `resolverWingspanAip` y `calcularWingspanFaa`, sustituidas por
+  `calcularDimensionesFaa` y `redondearMetrosAlAlza`.
+- Las constantes `GRPLUGIN_DEFAULTS` y `COLOR_SALIDA` y el tipo
+  `CamposGrPluginValores` de `defaults.ts`.
+- Reexportaciones sin uso: `copiarStandGRPlugin` en `fusion.ts`, y `VersionInfo`
+  y `AvisoActualizacionAircraftDb` en `main/aircraft-db.ts`.
+
+Los tests se ajustaron a la API vigente y siguen pasando (172 tests).
+
+## Tests
+
+`npm test` compila `src/**/*.test.ts` con esbuild y los ejecuta con `node --test`
+(172 tests):
+
+- `src/shared/coords.test.ts`: formatos AIP y GRPlugin, round-trips, entradas
+  inválidas.
+- `src/shared/fusion.test.ts`: precedencia AIP/GRPlugin, estrategias de fusión y
+  medidas comunes (ancho, largo y alto) con valor mayor y avisos de diferencia.
+- `src/shared/parser-grplugin.test.ts`: todas las líneas de la guía 3.6, COPY,
+  GROUP, STANDLIST, STAND con COORD, errores y avisos con línea e ICAO, y los
+  ficheros reales `GRPlugin/LECB` y `GRPlugin/LECM`.
+- `src/shared/exportar-grplugin.test.ts`: exportación canónica, round-trip
+  completo de un stand con todos los campos y de los stands reales de LEBL y
+  LEMD, GROUP/STANDLIST, COORD, errores de exportación y exportación conjunta
+  de varios aeropuertos (unión de GROUP sin duplicados, stands y STANDLIST
+  agrupados por aeropuerto, lista vacía, aeropuerto repetido y stand de otro
+  aeropuerto).
+- `src/shared/edicion.test.ts`: migración desde el formato de la Fase 2,
+  validación de la edición individual y catálogos de opciones circulares del
+  editor (letras y prioridades con su leyenda).
+- `src/shared/filtros.test.ts`: filtros por AIP (rampa, máx. aeronave, salida)
+  y GRPlugin (Schengen, prioridad incluida 0, WTC y USE según las categorías que
+  admite cada stand, CALLSIGN y NOTADEP por texto y combinaciones de todos).
+- `src/shared/edicion-masiva.test.ts`: edición masiva (aplicar `USE=H` a 10 de
+  12 stands, todos los campos comunes, vaciados, normalización de `USE`/`WTC`,
+  validaciones y conflictos con mínimos existentes).
+- `src/shared/diff-aip.test.ts`: revisión de cambios del AIP (campos, conflictos
+  por edición del usuario, altas, bajas, omitidos, tolerancia de posición,
+  resumen y aplicación parcial de la selección).
+- `src/main/parser-aip.test.ts`: HTML de ejemplo, HTML reales `LEPA` (164
+  stands) y `LEBB` PDC 2 (cabecera `COOR`), errores controlados y utilidades;
+  `MAX ACFT` con metros, columna `REMARKS`, `USE` desde `HEL`/`GA`/`AVIACIÓN
+  GENERAL`, envergadura desde `MAX SPAN`/`MAX DIM` y largo desde `MAX LEN` (sin
+  confundirlo con la envergadura).
+- `src/main/parser-aip-pdf.test.ts`: PDF reales `LEMD` PDC 1 (221 stands) y
+  PDC 2 (192 stands), unión de ambas PDC (413 stands únicos), columnas
+  desplazadas por página, notas al pie, observaciones en varias líneas, PDF sin
+  tabla y PDF dañado.
+- `src/main/portable.test.ts`: resolución de la carpeta de datos portable
+  (`PORTABLE_EXECUTABLE_DIR` ausente, vacío o válido → carpeta `Datos` junto al
+  ejecutable).
+- `src/main/migracion-datos.test.ts`: migración de la carpeta antigua
+  `parking-aip-grplugin` a `standdeck` y de los datos de `Parking AIP GRPlugin`
+  a `StandDeck`, sin pisar datos nuevos ni fallar si no hay carpeta antigua.
+- `src/shared/combinar-aip.test.ts`: unión de resultados de varios documentos,
+  avisos con nombre de archivo y designadores duplicados entre documentos.
+- `src/shared/urls-aip.test.ts`: separación de varias URL (líneas o espacios),
+  sin duplicados, y validación http/https.
+- `src/shared/coherencia.test.ts`: detección del aeropuerto en títulos, cabeceras
+  y nombres, y error si el documento es de otro aeropuerto.
+- `src/shared/salud.test.ts`: errores que bloquean la exportación, avisos,
+  avisos de `BLOCKS` no recíprocos, `LIMITS` contradictorios (envergadura en
+  metros o código A–F y longitud) y `LIMITS` mutuos, resumen y orden de los
+  problemas.
+- `src/shared/aeropuertos.test.ts`: FIR de cada aeropuerto del catálogo y
+  coherencia con los ficheros reales `GRPlugin/LECB` y `GRPlugin/LECM`.
+- `src/shared/originales.test.ts`: diferencias por campo y fuente, restauración
+  individual/en masa, designadores duplicados y stands mixtos.
+- `src/shared/busqueda.test.ts`: búsqueda por designador (exacta, parcial,
+  orden, recorrido de coincidencias y sin resultados).
+- `src/shared/tema-mapa.test.ts`: resolución del tema automático/manual,
+  categorías, colores y leyenda solo con categorías visibles.
+- `src/shared/aircraft-db.test.ts`: conversiones ft→m y lb→kg, parser tolerante
+  de la FAA (cabeceras modernas y antiguas, sin/con winglets, columnas ausentes,
+  filas vacías, duplicados, WTC y unidades), fecha «Last updated»,
+  descubrimiento del enlace de descarga y comparación de versiones por fecha/ETag;
+  `USE` desde observaciones, ancho, largo y alto en metros del AIP (con
+  `MAX SPAN`/`MAX LEN`/`MAX HEIGHT`), medidas FAA con y sin winglets, combinación
+  por el valor mayor con avisos de diferencia, búsqueda por ICAO/nombre y
+  preparación de stands para exportar con redondeo al alza (AIP, FAA, edición
+  manual, GRPlugin y sin base) y resumen de la base local (registros y fecha FAA).
+
+Fixtures en `tests/fixtures/`: `LEPA-pdc-1.html`, `LEBB-pdc-2.html`,
+`aip-ejemplo.html`, `LEMD-pdc-1.pdf` y `LEMD-pdc-2.pdf` (documentos reales del
+AIP de ENAIRE).
+
+## Variables de entorno útiles
+
+- `STANDDECK_DEVTOOLS=1 npm start`: abre las herramientas de desarrollo.
+- `STANDDECK_DIAGNOSTICO=1 npx electron .`: ejecuta la app con ventana oculta,
+  usa una carpeta de datos temporal, vuelca el estado de la interfaz y cierra.
+  Opciones (solo en modo diagnóstico):
+  - `STANDDECK_DIAGNOSTICO_USER_DATA=<carpeta>`: carpeta de datos a usar.
+  - `STANDDECK_DIAGNOSTICO_PORTABLE=1`: usa la carpeta de datos portable (`Datos`
+    junto al `.exe`; requiere `PORTABLE_EXECUTABLE_DIR`, que define el lanzador
+    portable de Windows) en lugar de la carpeta temporal. Tiene prioridad
+    `STANDDECK_DIAGNOSTICO_USER_DATA` si se indica.
+  - `STANDDECK_DIAGNOSTICO_AEROPUERTO=LEPA`: aeropuerto seleccionado al inicio.
+  - `STANDDECK_DIAGNOSTICO_AIP=<ruta.html|pdf>[;<ruta>...]`: simula «Cargar AIP (archivo)»;
+    separa varias rutas con `;` para simular la carga de varios archivos.
+  - `STANDDECK_DIAGNOSTICO_AIP_URL=<url>[ <url>...]`: simula «Cargar AIP (URL)»;
+    separa varias URL con espacios (se pegan una por línea en el diálogo).
+  - `STANDDECK_DIAGNOSTICO_GRPLUGIN=<ruta.txt>`: simula «Importar GRPlugin».
+  - `STANDDECK_DIAGNOSTICO_ICAOS=LEPA,LEBB` y
+    `STANDDECK_DIAGNOSTICO_ESTRATEGIA=fusionar`: selección del diálogo de importación.
+  - `STANDDECK_DIAGNOSTICO_EDITAR_STAND=1`: abre el editor del stand de la fila 3,
+    cambia varios campos y guarda.
+  - `STANDDECK_DIAGNOSTICO_ELIMINAR_STAND=1`: pulsa Supr sobre una fila y confirma.
+  - `STANDDECK_DIAGNOSTICO_MASIVO=lista|rectangulo|ambos`: selecciona 10 filas
+    (con `Mayús` + clic) o arrastra un rectángulo sobre 10 marcadores, abre el
+    panel, aplica `USE=H` y resume los `USE` guardados en `stands.json`.
+  - `STANDDECK_DIAGNOSTICO_FILTROS=1`: aplica filtros de prioridad, WTC, USE,
+    Schengen, CALLSIGN y NOTADEP, comprueba filas y marcadores visibles y pulsa
+    «Limpiar».
+  - `STANDDECK_DIAGNOSTICO_REVISION=aplicar|cancelar|marcar-todo`: si al cargar el
+    AIP se abre el diálogo de revisión, aplica lo marcado por defecto, cancela
+    (descarta) o marca todo y aplica.
+  - `STANDDECK_DIAGNOSTICO_MEJORAS=1`: prueba selección de visibles, búsqueda,
+    mapa temático, salud, editor de originales, historial/deshacer/restaurar
+    versión, geometría con radio y polígono COORD (con ratón real) y deja el
+    estado como estaba.
+  - `STANDDECK_DIAGNOSTICO_EDITOR=1`: comprueba que la tabla está a la izquierda y
+    que el divisor redimensiona tabla y mapa; prueba Deshacer y `Ctrl+Z` en el
+    editor, guarda una edición, la deshace con `Ctrl+Z` y verifica que el
+    movimiento «Deshecho» aparece en el historial.
+  - `STANDDECK_DIAGNOSTICO_RECARGAR_URL=1`: tras cargar el AIP por URL comprueba la
+    URL recordada y pulsa «Recargar AIP».
+  - `STANDDECK_DIAGNOSTICO_SALUD_ERROR=1`: crea un error de salud temporal,
+    comprueba que Exportar queda bloqueado y abre el panel de salud, y deshace el
+    cambio al terminar.
+  - `STANDDECK_DIAGNOSTICO_AIRCRAFT_DB=1`: espera la descarga inicial de la base
+    FAA, resume la base local, prueba el pop-up (Más tarde, casilla de no volver
+    a avisar, Actualizar ahora con progreso y toast, y error sin red), la barra
+    de herramientas (estado tras actualizar y actualización forzada con su botón)
+    y la posposición de versión.
+  - `STANDDECK_DIAGNOSTICO_EXPORTAR=1`: pulsa «Exportar GRPlugin». En modo
+    diagnóstico no se abre el diálogo de carpeta: si no hay carpeta configurada
+    se usa `STANDDECK_DIAGNOSTICO_CARPETA_EXPORTACION` (que se guarda como
+    configuración) o una carpeta temporal dentro de `userData`.
+  - `STANDDECK_DIAGNOSTICO_EXPORTAR_VARIOS=LEPA,LEMD` y/o
+    `STANDDECK_DIAGNOSTICO_EXPORTAR_FIRS=LECB`: abre «Exportar varios…», deja
+    marcados solo los aeropuertos y FIR indicados (solo los que tienen datos),
+    pulsa Aceptar y vuelca el resultado.
+    `STANDDECK_DIAGNOSTICO_CARPETA_EXPORTACION` decide la carpeta (igual que en la
+    exportación individual).
+  - `STANDDECK_DIAGNOSTICO_COMPROBAR_AIP=1`: pulsa «Comprobar AIP de todos» y
+    vuelca el diálogo con sus resultados; con
+    `STANDDECK_DIAGNOSTICO_REVISAR_AIP=LEPA` pulsa además «Revisar» en ese
+    aeropuerto (abre su revisión normal) y la descarta.
+  - `STANDDECK_DIAGNOSTICO_RESET=1`: pulsa «Reset aeropuerto» y confirma.
+  - `STANDDECK_DIAGNOSTICO_ELIMINAR_AEROPUERTO=1`: pulsa «Eliminar aeropuerto» y confirma.
+
+## Estructura
+
+```
+src/
+  main/
+    main.ts             ventana Electron y modo diagnóstico
+    ipc.ts              canales IPC
+    preload.ts          API window.standdeck y alias window.api.aircraftDb
+    persistencia.ts     carpetas, JSON atómico, configuración, caché, logs, reset y borrado
+    configuracion.ts    configuración global y selección de la carpeta de exportación
+    portable.ts         carpeta de datos de la versión portable (PORTABLE_EXECUTABLE_DIR)
+    aircraft-db.ts      base FAA de aeronaves: descarga Excel, parser, disco, caché y versión
+    diagnostico-aircraft-db.ts  diagnóstico de la base FAA y su pop-up de versión
+    parser-aip.ts       parser del HTML del AIP (Cheerio)
+    parser-aip-pdf.ts   parser de PDF del AIP (pdfjs-dist)
+    carga-aip.ts        descarga/lectura, coherencia, parseo (varios archivos), primera carga y diff del AIP
+    comprobacion-aip.ts comprobación de cambios del AIP de todos los aeropuertos (sin modificar datos)
+    revision-aip.ts     revisión pendiente del AIP: aplicar o descartar la selección
+    parser-grplugin.ts  parser de GRpluginStands.txt (guía 3.6)
+    importar-grplugin.ts análisis GRPlugin y fusión con reintento/rollback
+    exportar-grplugin.ts exportación de uno o varios aeropuertos a GRpluginStands.txt
+    diagnostico.ts      ganchos del modo diagnóstico
+    diagnostico-masiva.ts  diagnóstico de la edición masiva (lista y rectángulo)
+    diagnostico-mejoras.ts diagnóstico de las mejoras (selección, historial, salud, geometría…)
+  renderer/
+    index.html
+    app.ts              estado, carga, importación, edición, exportación, reset y eliminación
+    editor.ts           diálogo de edición individual del stand, cambios frente a originales y leyenda
+    buscador-aeronaves.ts  autocompletado de aeronaves (ICAO o nombre) para Máx. aeronave
+    campos-opciones.ts  botones circulares con leyenda reutilizables (editor y edición masiva)
+    masiva.ts           diálogo de edición masiva (campos comunes)
+    revision.ts         diálogo de revisión de cambios del AIP (diff por campo)
+    exportar-varios.ts  diálogo de exportación conjunta (FIR y aeropuertos)
+    comprobacion-aip.ts diálogo de comprobación de cambios del AIP de todos los aeropuertos
+    paneles.ts          diálogos de historial, salud y restauración de originales
+    map.ts              mapa Leaflet, marcadores, popup, rectángulo de selección, tema y geometría (Leaflet-Geoman)
+    list.ts             tabla, orden, selección múltiple y botones de editar/eliminar por fila
+    log.ts              panel de registro
+    modales.ts          diálogos de URL, importación GRPlugin y confirmación
+    aircraft-db-update-popup.ts  pop-up de nueva versión de la base de aeronaves
+    barra-aeronaves.ts  barra de herramientas: estado de la base FAA y actualización forzada
+    toast.ts            avisos flotantes
+    util.ts             utilidades (escape HTML, mensajes de error)
+    env.d.ts            tipado de window.standdeck
+    styles.css
+  shared/
+    types.ts            modelo Stand, StandAIP, StandGRPlugin y tipos IPC
+    defaults.ts         valores por defecto de la guía y catálogos de letras
+    coords.ts           coordenadas AIP/GRPlugin ↔ decimal
+    coherencia.ts       aeropuerto del documento ↔ aeropuerto seleccionado
+    combinar-aip.ts     unión de stands y avisos de varios documentos del AIP
+    urls-aip.ts         separación y validación de las URL del AIP
+    fusion.ts           creación y fusión de stands (reglas puras)
+    grplugin.ts         migración de datos guardados y exportación GRPlugin
+    edicion.ts          validación de la edición individual
+    edicion-masiva.ts   aplicación y validación de cambios masivos (reglas puras)
+    filtros.ts          filtros de la lista y del mapa (reglas puras)
+    diff-aip.ts         cálculo del diff del AIP y aplicación de la selección
+    salud.ts            errores y avisos antes de exportar (reglas puras)
+    originales.ts       comparación y restauración de valores originales AIP/GRPlugin
+    busqueda.ts         búsqueda rápida por designador
+    tema-mapa.ts        tema del mapa y leyenda dinámica
+    aeropuertos.ts      catálogo de aeropuertos del selector con su FIR (LECB, LECM, GCCC)
+    aircraft-db.ts      modelo FAA de aeronaves, parser de filas, conversiones, versiones, USE y medidas comunes AIP/GRPlugin (ancho, largo, alto) con redondeo al exportar
+  types/
+    pdfjs-dist-legacy.d.ts  tipos mínimos de pdfjs-dist
+    globals.d.ts        declaración de __VERSION_APP__ inyectada al compilar
+VERSION                 versión de la aplicación (única fuente; X.Y.Z o X.Y.Z-pre)
+scripts/
+  version.mjs           valida VERSION y sincroniza package.json y package-lock.json
+  build.mjs             build con esbuild (main/preload CJS, renderer IIFE + CSS) e inyección de __VERSION_APP__
+  test.mjs              compilación y ejecución de tests
+build/icon.png          icono de la aplicación (512×512) para electron-builder
+.github/workflows/empaquetar.yml  CI: portable de Windows, paquetes de macOS y Linux, y Release en tags v*
+MANUAL.md               manual de funcionamiento para el usuario final
+COMPILAR_VERSION.md     guía para compilar y publicar una nueva versión (y portabilidad)
+tests/fixtures/         HTML y PDF reales del AIP usados por los tests
+GRPlugin/               guía de GRPlugin y ficheros de ejemplo (LECB, LECM)
+release/                salida de electron-builder (ignorada por git)
+```
+
+## Hoja de ruta
+
+| Fase | Contenido | Estado |
+| ---- | --------- | ------ |
+| 1 | Scaffolding Electron + mapa + lista | Hecha |
+| 2 | Parsers AIP (HTML y PDF) y GRPlugin, carga, importación con fusión, caché y eliminación | Hecha |
+| 3 | Edición individual, persistencia y exportación GRPlugin (todas las líneas del apartado 3.6) | Hecha |
+| 3.5 | Revisión de cambios al recargar el AIP (diff por campo, altas y bajas, selección de qué aplicar) | Hecha |
+| 4 | Edición masiva con rectángulo (Leaflet-Geoman) y selección múltiple | Hecha |
+| 4.5 | Seleccionar visibles, historial/deshacer, salud, URL recordada, restaurar originales, geometría en mapa, búsqueda y mapa temático | Hecha |
+| 4.6 | Base de datos FAA Aircraft Characteristics: descarga, parser, almacenamiento local y aviso de versión | Hecha |
+| 4.7 | Aeronave máxima del AIP, buscador FAA en la edición, USE desde HEL/GA, WINGSPAN en metros al exportar y leyenda de letras | Hecha |
+| 4.8 | Barra de herramientas con estado de la base FAA y actualización forzada; mapa oscuro con menos contraste | Hecha |
+| 4.9 | Editor individual y edición masiva con botones circulares seleccionables y leyenda bajo cada campo (USE, WTC, NOTWTC, ENGINETYPE, NOTENGINETYPE, CODE y PRIORITY) | Hecha |
+| 4.10 | Medidas comunes AIP/GRPlugin de ancho, largo y alto: valor mayor, aviso de diferencias al importar y redondeo al alza al exportar | Hecha |
+| 4.11 | Carpeta de exportación elegible y persistente (sin valor por defecto), subcarpeta por ICAO y barra de herramientas de configuración | Hecha |
+| 5 | Empaquetado con electron-builder (Windows/macOS/Linux), limpieza de código inservible, README y manual de funcionamiento | Hecha |
+| 6 | Rellenar `wtc` de los stands con la base FAA (ancho, largo y alto ya se rellenan desde el AIP y la base FAA) | Pendiente |
+| 7 | Exportación conjunta: varios aeropuertos en un archivo único, seleccionando FIR y/o aeropuertos individuales | Hecha |
+| 8 | Comprobación de cambios del AIP de todos los aeropuertos a la vez, sin modificar datos | Hecha |
+| 9 | Salud ampliada: avisos de `BLOCKS` no recíprocos, `LIMITS` contradictorios y `LIMITS` mutuos (sin medir solapes) | Hecha |
+| 10 | Versiones de aplicación con archivo `VERSION`, sincronización al compilar y publicación de Releases en GitHub al publicar un tag `v*` | Hecha |
+| 11 | Versión portable de Windows: ejecutable único sin instalación con los datos en `Datos` junto al `.exe`, incluido en CI y en la Release | Hecha |

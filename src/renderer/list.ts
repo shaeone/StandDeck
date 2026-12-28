@@ -1,0 +1,161 @@
+// Lista tabular de stands: ordenación por cabecera, selección de filas y sincronización con el mapa.
+import type { Stand } from '../shared/types';
+import { ETIQUETA_SALIDA } from '../shared/defaults';
+import { designadoresIncompatibles } from '../shared/grplugin';
+import { escaparHtml } from './util';
+
+export type CampoOrden = 'designador' | 'rampa' | 'maxAcft' | 'salida' | 'incompatibilidades';
+
+export interface Orden {
+  campo: CampoOrden;
+  direccion: 'asc' | 'desc';
+}
+
+export interface ElementosLista {
+  cuerpo: HTMLTableSectionElement;
+  tabla: HTMLTableElement;
+  contador: HTMLElement;
+  vacia: HTMLElement;
+  cabeceras: NodeListOf<HTMLTableCellElement>;
+}
+
+export interface OpcionesLista {
+  onSeleccion: (id: string, ctrlOMeta: boolean, shift: boolean) => void;
+  onOrdenar: (campo: CampoOrden) => void;
+  onEditar: (id: string) => void;
+  onEliminar: (id: string) => void;
+}
+
+const CAMPOS_ORDEN: readonly CampoOrden[] = ['designador', 'rampa', 'maxAcft', 'salida', 'incompatibilidades'];
+
+export function esCampoOrden(valor: string | undefined): valor is CampoOrden {
+  return valor !== undefined && (CAMPOS_ORDEN as readonly string[]).includes(valor);
+}
+
+export class ListaStands {
+  private readonly elementos: ElementosLista;
+  private readonly opciones: OpcionesLista;
+
+  constructor(elementos: ElementosLista, opciones: OpcionesLista) {
+    this.elementos = elementos;
+    this.opciones = opciones;
+
+    // Delegación de eventos: las filas se regeneran en cada render.
+    elementos.cuerpo.addEventListener('click', (evento) => {
+      const objetivo = evento.target instanceof Element ? evento.target : null;
+      // Los botones de la fila no seleccionan: editan o piden confirmación.
+      if (objetivo?.closest('[data-accion="editar"]') != null) {
+        const idEditar = this.idDeFila(objetivo);
+        if (idEditar !== null) {
+          evento.stopPropagation();
+          this.opciones.onEditar(idEditar);
+          return;
+        }
+      }
+      if (objetivo?.closest('[data-accion="eliminar"]') != null) {
+        const idEliminar = this.idDeFila(objetivo);
+        if (idEliminar !== null) {
+          evento.stopPropagation();
+          this.opciones.onEliminar(idEliminar);
+          return;
+        }
+      }
+      const id = this.idDeFila(evento.target);
+      if (id !== null) {
+        this.opciones.onSeleccion(id, evento.ctrlKey || evento.metaKey, evento.shiftKey);
+      }
+    });
+    // Doble clic en una fila abre la edición del stand.
+    elementos.cuerpo.addEventListener('dblclick', (evento) => {
+      const objetivo = evento.target instanceof Element ? evento.target : null;
+      if (objetivo?.closest('button') != null) return;
+      const id = this.idDeFila(evento.target);
+      if (id !== null) this.opciones.onEditar(id);
+    });
+    elementos.cuerpo.addEventListener('keydown', (evento) => {
+      if (evento.key !== 'Enter' && evento.key !== ' ') return;
+      const id = this.idDeFila(evento.target);
+      if (id === null) return;
+      evento.preventDefault();
+      this.opciones.onSeleccion(id, false, false);
+    });
+
+    for (const cabecera of elementos.cabeceras) {
+      cabecera.addEventListener('click', () => {
+        const campo = cabecera.dataset['campo'];
+        if (esCampoOrden(campo)) this.opciones.onOrdenar(campo);
+      });
+    }
+  }
+
+  render(
+    filas: readonly Stand[],
+    total: number,
+    seleccionados: ReadonlySet<string>,
+    seleccionadoId: string | null,
+    orden: Orden,
+    mensajeVacio?: string,
+  ): void {
+    const { cuerpo, tabla, contador, vacia, cabeceras } = this.elementos;
+
+    contador.textContent = total === 0 ? 'Sin stands' : `Mostrando ${filas.length} de ${total} stands`;
+
+    const hayFilas = filas.length > 0;
+    tabla.hidden = !hayFilas;
+    vacia.hidden = hayFilas;
+    vacia.classList.remove('lista-vacia--error');
+
+    if (!hayFilas) {
+      cuerpo.innerHTML = '';
+      vacia.textContent =
+        total > 0
+          ? 'Ningún stand coincide con los filtros actuales.'
+          : (mensajeVacio ?? 'No hay stands cargados.');
+    } else {
+      cuerpo.innerHTML = filas
+        .map((stand) => this.filaHtml(stand, seleccionados.has(stand.id), stand.id === seleccionadoId))
+        .join('');
+      cuerpo
+        .querySelector<HTMLTableRowElement>('tr.seleccionada--principal')?.scrollIntoView({ block: 'nearest' });
+    }
+
+    for (const cabecera of cabeceras) {
+      const campo = cabecera.dataset['campo'];
+      const activa = campo === orden.campo;
+      cabecera.classList.toggle('ordenada', activa);
+      cabecera.setAttribute(
+        'aria-sort',
+        activa ? (orden.direccion === 'asc' ? 'ascending' : 'descending') : 'none',
+      );
+      const indicador = cabecera.querySelector<HTMLElement>('.indicador');
+      if (indicador) indicador.textContent = activa ? (orden.direccion === 'asc' ? '▲' : '▼') : '↕';
+    }
+  }
+
+  private idDeFila(objetivo: EventTarget | null): string | null {
+    if (!(objetivo instanceof Element)) return null;
+    const fila = objetivo.closest<HTMLTableRowElement>('tr[data-id]');
+    return fila?.dataset['id'] ?? null;
+  }
+
+  private filaHtml(stand: Stand, seleccionada: boolean, principal: boolean): string {
+    const clases = [seleccionada ? 'seleccionada' : '', principal ? 'seleccionada--principal' : '']
+      .filter((clase) => clase !== '')
+      .join(' ');
+    const claseHtml = clases === '' ? '' : ` class="${clases}"`;
+    const incompatibles = designadoresIncompatibles(stand);
+    const incompat =
+      incompatibles.length > 0
+        ? escaparHtml(incompatibles.join(', '))
+        : '<span class="vacio">—</span>';
+    const tituloSalida = stand.salida === 'ambas' ? ' title="Salida autónoma y remolcada posibles"' : '';
+    return `<tr data-id="${escaparHtml(stand.id)}" tabindex="0" aria-selected="${seleccionada}"${claseHtml}>
+      <td class="col-designador">${escaparHtml(stand.designador)}</td>
+      <td>${escaparHtml(stand.rampa || '—')}</td>
+      <td>${escaparHtml(stand.maxAcft || '—')}</td>
+      <td><span class="salida salida--${stand.salida}"${tituloSalida}>${ETIQUETA_SALIDA[stand.salida]}</span></td>
+      <td class="col-incompat">${incompat}</td>
+      <td class="col-acciones"><span class="acciones-fila"><button type="button" class="boton-editar" data-accion="editar" title="Editar stand (doble clic)" aria-label="Editar stand ${escaparHtml(stand.designador)}">✎</button><button type="button" class="boton-eliminar" data-accion="eliminar" title="Eliminar stand (Supr)" aria-label="Eliminar stand ${escaparHtml(stand.designador)}">✕</button></span></td>
+    </tr>`;
+  }
+}

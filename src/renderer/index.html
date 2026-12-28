@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; connect-src 'self' https://tile.openstreetmap.org https://*.tile.openstreetmap.org;"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>StandDeck</title>
+    <link rel="stylesheet" href="./app.css" />
+  </head>
+  <body data-cargando="true">
+    <header class="barra-superior">
+      <div class="barra-superior__fila">
+        <div class="marca">
+          <span class="marca__icono" aria-hidden="true">S</span>
+          <div>
+            <div class="marca__linea">
+              <h1 class="marca__titulo">StandDeck</h1>
+              <span id="version-app" class="marca__version" title="Versión de la aplicación"></span>
+            </div>
+            <p class="marca__subtitulo">Stands de estacionamiento · AIP ENAIRE · GRPlugin</p>
+          </div>
+        </div>
+        <div class="barra-superior__controles">
+          <label class="campo-selector" for="selector-aeropuerto">
+            <span>Aeropuerto</span>
+            <select id="selector-aeropuerto"></select>
+          </label>
+          <span id="insignia-estado" class="insignia insignia--vacio" title="Estado de los datos del aeropuerto">Sin datos</span>
+        </div>
+      </div>
+      <nav class="barra-acciones" aria-label="Acciones del AIP y GRPlugin">
+        <button type="button" id="boton-cargar-aip-url" class="boton boton--primario" title="Puedes pegar una o varias URL del AIP (HTML o PDF), una por línea; se unen los stands de todas">Cargar AIP (URL)</button>
+        <button type="button" id="boton-cargar-aip-archivo" class="boton boton--secundario" title="Puedes seleccionar uno o varios archivos del AIP (HTML o PDF); se unen los stands de todos">Cargar AIP (archivo)</button>
+        <button type="button" id="boton-recargar-aip" class="boton boton--secundario" disabled title="Vuelve a cargar el AIP desde las últimas URL recordadas de este aeropuerto">Recargar AIP</button>
+        <button type="button" id="boton-comprobar-aip-todos" class="boton boton--secundario" title="Descarga el AIP de todos los aeropuertos con URL recordada y avisa de los que tienen cambios, sin modificar datos">Comprobar AIP de todos</button>
+        <button type="button" id="boton-importar-grplugin" class="boton boton--secundario">Importar GRPlugin (.txt)</button>
+        <button type="button" id="boton-exportar-grplugin" class="boton boton--secundario" disabled title="Exporta los stands del aeropuerto en formato GRpluginStands.txt">Exportar GRPlugin</button>
+        <button type="button" id="boton-exportar-varios" class="boton boton--secundario" title="Exporta varios aeropuertos (por FIR o individuales) en un único GRpluginStands.txt">Exportar varios…</button>
+        <button type="button" id="boton-salud" class="boton boton--secundario" disabled title="Revisa errores y avisos del aeropuerto antes de exportar">Salud</button>
+        <button type="button" id="boton-modo-masivo" class="boton boton--secundario" aria-pressed="false" disabled title="Activa el dibujo de un rectángulo en el mapa para seleccionar stands; también puedes seleccionar filas con Ctrl/Shift+Clic">Modo edición masiva</button>
+        <button type="button" id="boton-restaurar-originales" class="boton boton--secundario" disabled title="Restaura los valores originales del AIP o GRPlugin en los stands visibles">Restaurar originales</button>
+        <span class="barra-acciones__separador" aria-hidden="true"></span>
+        <button type="button" id="boton-abrir-carpeta" class="boton boton--secundario">Abrir carpeta de datos</button>
+        <button type="button" id="boton-historial" class="boton boton--secundario" disabled title="Consulta copias anteriores y restaura una versión">Historial</button>
+        <button type="button" id="boton-deshacer" class="boton boton--secundario" disabled title="Deshace el último cambio guardado (Ctrl+Z)">Deshacer</button>
+        <button type="button" id="boton-resetear" class="boton boton--secundario" disabled title="Borra los stands, los originales GRPlugin y el historial; conserva el AIP original, las exportaciones y la caché">Reset aeropuerto</button>
+        <button type="button" id="boton-eliminar-aeropuerto" class="boton boton--peligro" disabled title="Borra los stands y todos los datos guardados del aeropuerto seleccionado">Eliminar aeropuerto</button>
+        <button type="button" id="boton-centrar" class="boton boton--secundario">Centrar mapa</button>
+      </nav>
+      <div class="barra-herramientas" role="toolbar" aria-label="Barra de herramientas y configuración">
+        <div class="barra-herramientas__grupo barra-herramientas__grupo--configuracion">
+          <span class="barra-herramientas__titulo">Carpeta de exportación</span>
+          <span id="export-carpeta-texto" class="barra-herramientas__texto barra-herramientas__ruta" title="Elige la carpeta donde se guardarán las exportaciones GRPlugin, una subcarpeta por ICAO">Sin carpeta seleccionada</span>
+          <button type="button" id="boton-cambiar-carpeta-exportacion" class="boton boton--secundario boton--compacto barra-herramientas__boton" title="Elige la carpeta donde se guardarán las exportaciones GRPlugin; se creará una subcarpeta por ICAO">Elegir carpeta…</button>
+        </div>
+        <div class="barra-herramientas__grupo">
+          <div class="barra-herramientas__estado" aria-live="polite">
+            <span class="barra-herramientas__titulo">Base de aeronaves FAA</span>
+            <span id="aircraft-db-estado-texto" class="barra-herramientas__texto">Cargando…</span>
+            <span id="aircraft-db-estado-insignia" class="insignia insignia--vacio" title="Estado de la base de datos de aeronaves">Comprobando…</span>
+          </div>
+          <button type="button" id="boton-actualizar-aircraft-db" class="boton boton--secundario boton--compacto barra-herramientas__boton" title="Fuerza la descarga y actualización de la base de datos FAA de aeronaves">
+            <span id="aircraft-db-boton-spinner" class="aircraft-db-spinner barra-herramientas__spinner" aria-hidden="true" hidden></span>
+            <span id="aircraft-db-boton-texto">Actualizar base de aeronaves</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="contenido">
+      <section class="panel-lista" aria-label="Listado de stands">
+        <div class="filtros">
+          <label>
+            <span>Rampa</span>
+            <select id="filtro-rampa"></select>
+          </label>
+          <label>
+            <span>Máx. aeronave</span>
+            <select id="filtro-maxacft"></select>
+          </label>
+          <label>
+            <span>Salida</span>
+            <select id="filtro-salida"></select>
+          </label>
+          <label>
+            <span>Schengen</span>
+            <select id="filtro-schengen" title="Filtra por la restricción Schengen del stand"></select>
+          </label>
+          <label>
+            <span>Admite WTC</span>
+            <select id="filtro-wtc" title="Muestra los stands que permiten esa categoría WTC (WTC vacío = todas)"></select>
+          </label>
+          <label>
+            <span>Admite USE</span>
+            <select id="filtro-use" title="Muestra los stands que permiten esa categoría USE (USE vacío = todas)"></select>
+          </label>
+          <label>
+            <span>Prioridad</span>
+            <select id="filtro-prioridad" title="Filtra por el valor exacto de PRIORITY"></select>
+          </label>
+          <label>
+            <span>CALLSIGN</span>
+            <input type="search" id="filtro-callsign" placeholder="Contiene…" autocomplete="off" spellcheck="false" title="Muestra los stands cuya lista CALLSIGN contiene el texto escrito (sin distinguir mayúsculas)" />
+          </label>
+          <label>
+            <span>NOTADEP</span>
+            <input type="search" id="filtro-notadep" placeholder="Contiene…" autocomplete="off" spellcheck="false" title="Muestra los stands cuya lista NOTADEP contiene el texto escrito (sin distinguir mayúsculas)" />
+          </label>
+          <button type="button" id="filtro-limpiar" class="boton boton--texto">Limpiar</button>
+        </div>
+
+        <div class="lista-cabecera">
+          <input
+            type="search"
+            id="buscador-designador"
+            class="buscador-designador"
+            list="lista-designadores"
+            placeholder="Ir a designador…"
+            autocomplete="off"
+            spellcheck="false"
+            title="Escribe un designador para seleccionarlo y centrarlo en el mapa; pulsa Enter para recorrer las coincidencias"
+          />
+          <datalist id="lista-designadores"></datalist>
+          <span id="lista-contador" class="lista-contador"></span>
+          <span class="lista-cabecera__acciones">
+            <button type="button" id="boton-seleccionar-visibles" class="boton boton--secundario boton--compacto" disabled title="Selecciona todos los stands visibles con los filtros actuales">Seleccionar visibles</button>
+            <button type="button" id="boton-geometria" class="boton boton--secundario boton--compacto" disabled title="Edita en el mapa la posición, el radio o el polígono COORD del stand seleccionado">Geometría</button>
+            <button type="button" id="boton-editar-seleccion" class="boton boton--secundario boton--compacto" disabled title="Abre la edición masiva de los stands seleccionados (Ctrl/Clic o Mayús+Clic para seleccionar varios)">Editar selección</button>
+          </span>
+        </div>
+
+        <div class="lista-contenedor">
+          <table id="lista-tabla" class="tabla" aria-multiselectable="true">
+            <thead>
+              <tr>
+                <th data-campo="designador" scope="col" class="ordenable" aria-sort="none">
+                  Designador<span class="indicador" aria-hidden="true"></span>
+                </th>
+                <th data-campo="rampa" scope="col" class="ordenable" aria-sort="none">
+                  Rampa<span class="indicador" aria-hidden="true"></span>
+                </th>
+                <th data-campo="maxAcft" scope="col" class="ordenable" aria-sort="none">
+                  Máx. ACFT<span class="indicador" aria-hidden="true"></span>
+                </th>
+                <th data-campo="salida" scope="col" class="ordenable" aria-sort="none">
+                  Salida<span class="indicador" aria-hidden="true"></span>
+                </th>
+                <th data-campo="incompatibilidades" scope="col" class="ordenable" aria-sort="none">
+                  Incompat.<span class="indicador" aria-hidden="true"></span>
+                </th>
+                <th scope="col" class="col-acciones" title="Eliminar stand">Acción</th>
+              </tr>
+            </thead>
+            <tbody id="lista-cuerpo"></tbody>
+          </table>
+        </div>
+        <div id="lista-vacia" class="lista-vacia" hidden></div>
+      </section>
+
+      <div
+        id="divisor-paneles"
+        class="divisor-paneles"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Redimensionar la tabla de stands y el mapa"
+        aria-valuemin="340"
+        aria-valuenow="520"
+        tabindex="0"
+        title="Arrastra para cambiar el ancho de la tabla y del mapa; doble clic para restablecer"
+      ></div>
+
+      <section class="panel-mapa" aria-label="Mapa de stands">
+        <div id="mapa" class="mapa"></div>
+        <div id="geometria-controles" class="geometria-controles" hidden>
+          <div class="geometria-controles__cabecera">
+            <strong>Geometría de <span id="geometria-stand"></span></strong>
+            <span id="geometria-info" class="geometria-controles__info"></span>
+          </div>
+          <div class="geometria-controles__fila">
+            <label for="geometria-radio">Radio (m)</label>
+            <input id="geometria-radio" type="number" min="0" max="999.9" step="1" />
+            <button type="button" id="geometria-dibujar" class="boton boton--secundario boton--compacto">Dibujar COORD</button>
+            <button type="button" id="geometria-circulo" class="boton boton--secundario boton--compacto" hidden>Usar círculo</button>
+          </div>
+          <p class="geometria-controles__ayuda">
+            Arrastra el marcador para mover el centro y el punto del borde para cambiar el radio. Con COORD,
+            arrastra los vértices del polígono.
+          </p>
+          <div class="geometria-controles__acciones">
+            <button type="button" id="geometria-cancelar" class="boton boton--secundario">Cancelar</button>
+            <button type="button" id="geometria-aplicar" class="boton boton--primario">Aplicar geometría</button>
+          </div>
+        </div>
+        <div class="leyenda" aria-label="Leyenda del mapa">
+          <div class="leyenda__cabecera">
+            <span id="leyenda-titulo" class="leyenda__titulo">Salida</span>
+            <select id="selector-tema-mapa" title="Elige qué campo colorea los marcadores; automático sigue el filtro activo"></select>
+          </div>
+          <div id="leyenda-items" class="leyenda__items"></div>
+        </div>
+      </section>
+    </main>
+
+    <section id="registro" class="registro" aria-label="Registro de actividad">
+      <header class="registro__cabecera">
+        <span class="registro__titulo">Registro</span>
+        <span id="registro-contador" class="registro__contador">0 mensajes</span>
+        <button
+          type="button"
+          id="registro-toggle"
+          class="registro__toggle"
+          aria-expanded="true"
+          aria-controls="registro-cuerpo"
+          title="Colapsar o expandir el registro"
+        >
+          ▾
+        </button>
+      </header>
+      <div id="registro-cuerpo" class="registro__cuerpo"></div>
+    </section>
+
+    <dialog id="dialogo-url" class="dialogo" aria-labelledby="dialogo-url-titulo">
+      <form id="form-url" class="dialogo__formulario" novalidate>
+        <h2 id="dialogo-url-titulo" class="dialogo__titulo">Cargar AIP desde URL</h2>
+        <p class="dialogo__texto">
+          Pega una o varias direcciones (una por línea) de páginas HTML o PDF del AIP de ENAIRE que
+          contengan la tabla de puestos de estacionamiento (PRKG). Se unen los stands de todos los
+          documentos y se cargan para <strong id="dialogo-url-icao"></strong>.
+        </p>
+        <label class="campo" for="url-aip">
+          <span>URL del AIP (una por línea)</span>
+          <textarea
+            id="url-aip"
+            name="url"
+            rows="4"
+            placeholder="https://aip.enaire.es/AIP/contenido_AIP/AD/AD2/..."
+            autocomplete="off"
+            spellcheck="false"
+            required
+          ></textarea>
+        </label>
+        <p class="dialogo__pista">
+          Ejemplo HTML (LEPA): https://aip.enaire.es/AIP/contenido_AIP/AD/AD2/LEPA_LESJ/LE_AD_2_LEPA_LESJ_PDC_1_es.html<br />
+          Ejemplo PDF (LEMD PDC 1): https://aip.enaire.es/AIP/contenido_AIP/AD/AD2/LEMD/LE_AD_2_LEMD_PDC_1_en.pdf<br />
+          Ejemplo PDF (LEMD PDC 2): https://aip.enaire.es/AIP/contenido_AIP/AD/AD2/LEMD/LE_AD_2_LEMD_PDC_2_en.pdf
+        </p>
+        <p id="url-error" class="dialogo__error" role="alert" hidden></p>
+        <div class="dialogo__acciones">
+          <button type="button" id="url-cancelar" class="boton boton--secundario">Cancelar</button>
+          <button type="submit" id="url-aceptar" class="boton boton--primario">Descargar y parsear</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="dialogo-grplugin" class="dialogo dialogo--ancho" aria-labelledby="dialogo-grplugin-titulo">
+      <div class="dialogo__formulario">
+        <h2 id="dialogo-grplugin-titulo" class="dialogo__titulo">Importar GRPlugin</h2>
+        <div id="grplugin-contenido"></div>
+        <p id="grplugin-error" class="dialogo__error" role="alert" hidden></p>
+        <div class="dialogo__acciones">
+          <button type="button" id="grplugin-cancelar" class="boton boton--secundario">Cancelar</button>
+          <button type="button" id="grplugin-importar" class="boton boton--primario">Importar</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="dialogo-editar" class="dialogo dialogo--editar" aria-labelledby="editar-titulo">
+      <form id="form-editar" class="dialogo__formulario" novalidate>
+        <h2 id="editar-titulo" class="dialogo__titulo">Editar stand</h2>
+        <p id="editar-subtitulo" class="dialogo__texto"></p>
+        <div id="editar-originales" class="editor-originales"></div>
+        <div id="editar-contenido" class="editor"></div>
+        <div id="editar-errores" class="dialogo__error editor-errores" role="alert" hidden></div>
+        <div class="dialogo__acciones">
+          <button type="button" id="editar-deshacer" class="boton boton--secundario" disabled title="Deshace el último cambio del formulario (Ctrl+Z)">Deshacer</button>
+          <button type="button" id="editar-cancelar" class="boton boton--secundario">Cancelar</button>
+          <button type="submit" id="editar-guardar" class="boton boton--primario">Guardar cambios</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="dialogo-masivo" class="dialogo dialogo--ancho" aria-labelledby="masivo-titulo">
+      <form id="form-masivo" class="dialogo__formulario" novalidate>
+        <h2 id="masivo-titulo" class="dialogo__titulo">Edición masiva</h2>
+        <p id="masivo-subtitulo" class="dialogo__texto"></p>
+        <div id="masivo-contenido" class="masiva"></div>
+        <div id="masivo-errores" class="dialogo__error editor-errores" role="alert" hidden></div>
+        <div class="dialogo__acciones">
+          <button type="button" id="masivo-cancelar" class="boton boton--secundario">Cancelar</button>
+          <button type="submit" id="masivo-aplicar" class="boton boton--primario">Aplicar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="dialogo-revision" class="dialogo dialogo--ancho" aria-labelledby="revision-titulo">
+      <div class="dialogo__formulario">
+        <h2 id="revision-titulo" class="dialogo__titulo">Revisión de cambios del AIP</h2>
+        <div id="revision-contenido"></div>
+        <p id="revision-error" class="dialogo__error" role="alert" hidden></p>
+        <div class="dialogo__acciones">
+          <button type="button" id="revision-cancelar" class="boton boton--secundario">Cancelar</button>
+          <button type="button" id="revision-aplicar" class="boton boton--primario">Aplicar seleccionados</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="dialogo-exportar-varios" class="dialogo dialogo--ancho" aria-labelledby="exportar-varios-titulo">
+      <div class="dialogo__formulario">
+        <h2 id="exportar-varios-titulo" class="dialogo__titulo">Exportar varios aeropuertos en un archivo</h2>
+        <div id="exportar-varios-contenido" class="exportar-varios-contenido"></div>
+        <p id="exportar-varios-resumen" class="dialogo__pista" aria-live="polite"></p>
+        <p id="exportar-varios-error" class="dialogo__error" role="alert" hidden></p>
+        <div class="dialogo__acciones">
+          <button type="button" id="exportar-varios-cancelar" class="boton boton--secundario">Cancelar</button>
+          <button type="button" id="exportar-varios-aceptar" class="boton boton--primario">Exportar archivo conjunto</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="dialogo-comprobacion-aip" class="dialogo dialogo--ancho" aria-labelledby="comprobacion-titulo">
+      <div class="dialogo__formulario">
+        <h2 id="comprobacion-titulo" class="dialogo__titulo">Comprobación de cambios del AIP</h2>
+        <p id="comprobacion-resumen" class="dialogo__texto"></p>
+        <div id="comprobacion-lista" class="comprobacion-lista"></div>
+        <div class="dialogo__acciones">
+          <button type="button" id="comprobacion-cerrar" class="boton boton--primario">Cerrar</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="dialogo-confirmar" class="dialogo dialogo--estrecho" aria-labelledby="confirmar-titulo">
+      <div class="dialogo__formulario">
+        <h2 id="confirmar-titulo" class="dialogo__titulo"></h2>
+        <p id="confirmar-mensaje" class="dialogo__texto"></p>
+        <div class="dialogo__acciones">
+          <button type="button" id="confirmar-cancelar" class="boton boton--secundario">Cancelar</button>
+          <button type="button" id="confirmar-aceptar" class="boton boton--peligro">Confirmar</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="dialogo-historial" class="dialogo dialogo--ancho" aria-labelledby="historial-titulo">
+      <div class="dialogo__formulario">
+        <h2 id="historial-titulo" class="dialogo__titulo">Historial de cambios</h2>
+        <p class="dialogo__texto">
+          Cada guardado crea una copia automática del estado anterior. Al restaurar una versión se guarda
+          antes el estado actual para que puedas volver atrás. Los movimientos incluyen también los cambios
+          deshechos.
+        </p>
+        <h3 class="historial-subtitulo">Movimientos</h3>
+        <p id="historial-movimientos-vacio" class="dialogo__pista" hidden>Todavía no hay movimientos registrados.</p>
+        <ol id="historial-movimientos" class="historial-movimientos"></ol>
+        <h3 class="historial-subtitulo">Versiones anteriores</h3>
+        <p id="historial-vacio" class="dialogo__pista" hidden>No hay versiones anteriores para este aeropuerto.</p>
+        <div id="historial-lista" class="historial-lista"></div>
+        <p id="historial-error" class="dialogo__error" role="alert" hidden></p>
+        <div class="dialogo__acciones">
+          <button type="button" id="historial-deshacer" class="boton boton--secundario">Deshacer último cambio</button>
+          <button type="button" id="historial-cerrar" class="boton boton--primario">Cerrar</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="dialogo-salud" class="dialogo dialogo--ancho" aria-labelledby="salud-titulo">
+      <div class="dialogo__formulario">
+        <h2 id="salud-titulo" class="dialogo__titulo">Salud del aeropuerto</h2>
+        <p id="salud-resumen" class="dialogo__texto"></p>
+        <div id="salud-lista" class="salud-lista"></div>
+        <div class="dialogo__acciones">
+          <button type="button" id="salud-cerrar" class="boton boton--primario">Cerrar</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="dialogo-restaurar" class="dialogo" aria-labelledby="restaurar-titulo">
+      <form id="form-restaurar" class="dialogo__formulario" novalidate>
+        <h2 id="restaurar-titulo" class="dialogo__titulo">Restaurar valores originales</h2>
+        <p id="restaurar-subtitulo" class="dialogo__texto"></p>
+        <fieldset class="grplugin-grupo">
+          <legend>Campos a restaurar en los stands visibles</legend>
+          <label class="opcion">
+            <input type="checkbox" id="restaurar-aip" checked />
+            <span><strong>Campos del AIP</strong><small>Designador, rampa, máx. aeronave, salida, posición e incompatibilidades.</small></span>
+          </label>
+          <label class="opcion">
+            <input type="checkbox" id="restaurar-grplugin" checked />
+            <span><strong>Campos del GRPlugin</strong><small>Radio, restricciones, prioridad, límites, CALLSIGN/ADEP, BLOCKS, LIMITS, COORD y resto de campos GRPlugin.</small></span>
+          </label>
+        </fieldset>
+        <p id="restaurar-error" class="dialogo__error" role="alert" hidden></p>
+        <div class="dialogo__acciones">
+          <button type="button" id="restaurar-cancelar" class="boton boton--secundario">Cancelar</button>
+          <button type="submit" id="restaurar-aceptar" class="boton boton--primario">Restaurar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="dialogo-aircraft-db" class="dialogo dialogo--estrecho" aria-labelledby="aircraft-db-titulo">
+      <div class="dialogo__formulario">
+        <h2 id="aircraft-db-titulo" class="dialogo__titulo">Nueva versión de la base de datos de aeronaves</h2>
+        <p class="dialogo__texto">Versión actual: <strong id="aircraft-db-fecha-local"></strong></p>
+        <p class="dialogo__texto">Nueva versión disponible: <strong id="aircraft-db-fecha-remota"></strong></p>
+        <p class="dialogo__texto">¿Quieres actualizarla ahora? La descarga puede tardar unos segundos.</p>
+        <div id="aircraft-db-progreso" class="aircraft-db-progreso" role="status" hidden>
+          <span class="aircraft-db-spinner" aria-hidden="true"></span>
+          <span>Descargando y procesando la base de datos…</span>
+        </div>
+        <p id="aircraft-db-error" class="dialogo__error" role="alert" hidden></p>
+        <label class="opcion aircraft-db-no-avisar" for="aircraft-db-no-avisar">
+          <input type="checkbox" id="aircraft-db-no-avisar" />
+          <span>No volver a avisar hasta la próxima versión</span>
+        </label>
+        <div class="dialogo__acciones">
+          <button type="button" id="aircraft-db-mas-tarde" class="boton boton--secundario">Más tarde</button>
+          <button type="button" id="aircraft-db-actualizar" class="boton boton--primario">Actualizar ahora</button>
+        </div>
+      </div>
+    </dialog>
+
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

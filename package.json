@@ -1,0 +1,103 @@
+{
+  "name": "standdeck",
+  "productName": "StandDeck",
+  "version": "0.2.0",
+  "description": "Extrae stands de estacionamiento del AIP de ENAIRE, los muestra y edita en un mapa y los exporta a Ground Radar Plugin.",
+  "private": true,
+  "main": "dist/main/main.js",
+  "author": "VATSIM Spain",
+  "license": "MIT",
+  "scripts": {
+    "sincronizar-version": "node scripts/version.mjs",
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "test": "node scripts/test.mjs",
+    "typecheck": "tsc --noEmit",
+    "empaquetar": "npm run build && electron-builder --dir --publish never",
+    "dist": "npm run build && electron-builder --publish never",
+    "dist:win": "npm run build && electron-builder --win --publish never",
+    "dist:mac": "npm run build && electron-builder --mac --publish never",
+    "dist:linux": "npm run build && electron-builder --linux --publish never"
+  },
+  "devDependencies": {
+    "@geoman-io/leaflet-geoman-free": "^2.20.9",
+    "@types/leaflet": "^1.9.23",
+    "@types/node": "^26.6.12",
+    "cheerio": "^1.2.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "leaflet": "^1.9.4",
+    "pdfjs-dist": "^6.5.438",
+    "typescript": "^5.9.3",
+    "xlsx": "^0.18.5"
+  },
+  "build": {
+    "appId": "es.vatsimspain.standdeck",
+    "productName": "StandDeck",
+    "copyright": "© 2026 VATSIM Spain",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "!dist/**/*.map"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "${productName} ${version} Portable.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.utilities",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Utility",
+      "maintainer": "VATSIM Spain <parking@vatsim.es>",
+      "synopsis": "Editor de stands del AIP de ENAIRE para GRPlugin"
+    }
+  }
+}

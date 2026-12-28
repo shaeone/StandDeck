@@ -1,0 +1,255 @@
+// Tests del parser del HTML del AIP (tabla PRKG).
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import {
+  ERROR_TABLA_PRKG,
+  extraerIncompatibilidades,
+  interpretarSalida,
+  parsearAIPDetallado,
+} from './parser-aip';
+
+const leerFixture = (nombre: string): string =>
+  readFileSync(path.resolve(__dirname, '../../tests/fixtures', nombre), 'utf8');
+
+const CERCA = (actual: number, esperado: number, tolerancia = 1e-6): void => {
+  assert.ok(
+    Math.abs(actual - esperado) <= tolerancia,
+    `Se esperaba ${esperado} ± ${tolerancia} y se obtuvo ${actual}`,
+  );
+};
+
+describe('parsearAIP con HTML de ejemplo (formato AIP con separadores)', () => {
+  const html = leerFixture('aip-ejemplo.html');
+  const resultado = parsearAIPDetallado(html, 'LEMD');
+
+  it('encuentra la tabla PRKG entre varias tablas y extrae los stands válidos', () => {
+    assert.deepEqual(resultado.stands.map((stand) => stand.designador), ['421', '422', '423', '424']);
+    assert.ok(resultado.stands.every((stand) => stand.icao === 'LEMD'));
+  });
+
+  it('extrae rampa, salida, aeronave máxima e incompatibilidades', () => {
+    const [s421, s422, s423, s424] = resultado.stands;
+    assert.ok(s421 && s422 && s423 && s424);
+
+    CERCA(s421.lat, 41.288169);
+    CERCA(s421.lon, 2.079425);
+    assert.equal(s421.rampa, 'R17');
+    assert.equal(s421.salida, 'autonoma');
+    assert.equal(s421.maxAcft, 'B763');
+    assert.deepEqual(s421.incompatibilidades, ['420', '422']);
+
+    CERCA(s422.lat, 40.471986);
+    CERCA(s422.lon, -3.560797);
+    assert.equal(s422.salida, 'remolcada');
+    assert.deepEqual(s422.incompatibilidades, ['421']);
+
+    assert.equal(s423.rampa, '');
+    assert.equal(s423.salida, 'desconocida');
+    assert.equal(s423.maxAcft, '');
+    assert.deepEqual(s423.incompatibilidades, []);
+
+    assert.equal(s424.salida, 'autonoma');
+    assert.equal(s424.maxAcft, 'B738');
+    // El párrafo PUSH-BACK posterior no se mezcla con la lista de incompatibilidades.
+    assert.deepEqual(s424.incompatibilidades, ['421', '422']);
+  });
+
+  it('avisa de las filas incompletas, con coordenada inválida, sin designador o duplicadas', () => {
+    assert.equal(resultado.avisos.length, 4);
+    assert.deepEqual(resultado.avisos.map((aviso) => aviso.fila), [5, 6, 7, 8]);
+    assert.match(resultado.avisos[0]?.mensaje ?? '', /se esperaban 8 celdas y hay 4/);
+    assert.match(resultado.avisos[1]?.mensaje ?? '', /426.*coordenada no válida/);
+    assert.match(resultado.avisos[2]?.mensaje ?? '', /sin designador/);
+    assert.match(resultado.avisos[3]?.mensaje ?? '', /duplicado "421"/);
+  });
+
+  it('parsearAIPDetallado devuelve los stands y sus avisos', () => {
+    assert.equal(parsearAIPDetallado(html, 'LEMD').stands.length, 4);
+  });
+});
+
+describe('parsearAIP con HTML real del AIP de ENAIRE', () => {
+  it('LEPA PDC 1 (cabecera con rowspan/colspan y celdas con colspan): 164 stands', () => {
+    const resultado = parsearAIPDetallado(leerFixture('LEPA-pdc-1.html'), 'LEPA');
+    assert.equal(resultado.avisos.length, 0, JSON.stringify(resultado.avisos.slice(0, 3)));
+    assert.equal(resultado.stands.length, 164);
+
+    const primero = resultado.stands.find((stand) => stand.designador === '02');
+    assert.ok(primero !== undefined);
+    assert.equal(primero?.rampa, 'R3');
+    CERCA(primero?.lat ?? Number.NaN, 39 + 32 / 60 + 53.57 / 3600);
+    CERCA(primero?.lon ?? Number.NaN, 2 + 43 / 60 + 23.17 / 3600);
+    assert.equal(primero?.salida, 'remolcada');
+    assert.equal(primero?.maxAcft, 'A321');
+    assert.deepEqual(primero?.incompatibilidades, []);
+
+    // Todos los stands están dentro de la isla de Mallorca.
+    for (const stand of resultado.stands) {
+      assert.ok(stand.lat > 39.4 && stand.lat < 39.7, `lat fuera de rango: ${stand.lat}`);
+      assert.ok(stand.lon > 2.5 && stand.lon < 2.95, `lon fuera de rango: ${stand.lon}`);
+    }
+    // Hay stands de salida autónoma (A) y remolcada (R). Las notas tipo "R (7)" no
+    // impiden interpretar el código.
+    const salidas = new Set(resultado.stands.map((stand) => stand.salida));
+    assert.deepEqual([...salidas].sort(), ['autonoma', 'remolcada']);
+    assert.equal(resultado.stands.find((stand) => stand.maxAcft === '20 m (4)')?.salida, 'remolcada');
+    // MAX ACFT en metros: se guarda también la envergadura en metros.
+    assert.equal(resultado.stands.find((stand) => stand.maxAcft === '20 m (4)')?.wingspanM, 20);
+    assert.equal(resultado.stands.find((stand) => stand.maxAcft === '30 m (4)')?.wingspanM, 30);
+    assert.equal(resultado.stands.find((stand) => stand.maxAcft === 'A321')?.wingspanM, undefined);
+  });
+
+  it('LEBB PDC 2 (cabecera "COOR" y celdas td en thead): extrae incompatibilidades e interpreta A/R', () => {
+    const resultado = parsearAIPDetallado(leerFixture('LEBB-pdc-2.html'), 'LEBB');
+    assert.equal(resultado.avisos.length, 0, JSON.stringify(resultado.avisos.slice(0, 3)));
+    assert.ok(resultado.stands.length >= 30, `${resultado.stands.length} stands`);
+
+    const s1 = resultado.stands.find((stand) => stand.designador === '1');
+    const s7 = resultado.stands.find((stand) => stand.designador === '7');
+    const s8 = resultado.stands.find((stand) => stand.designador === '8');
+    const s9 = resultado.stands.find((stand) => stand.designador === '9');
+    assert.ok(s1 && s7 && s8 && s9);
+    assert.equal(s1?.rampa, '');
+    assert.equal(s1?.salida, 'remolcada');
+    assert.equal(s1?.maxAcft, 'B763');
+    assert.equal(s7?.salida, 'ambas'); // A/R: autónoma y remolcada posibles
+    assert.deepEqual(s7?.incompatibilidades, ['78']);
+    assert.deepEqual(s8?.incompatibilidades, ['78', '89']);
+    assert.deepEqual(s9?.incompatibilidades, ['89']);
+    CERCA(s1?.lat ?? Number.NaN, 43 + 18 / 60 + 17.84 / 3600);
+    CERCA(s1?.lon ?? Number.NaN, -(2 + 54 / 60 + 28.69 / 3600));
+  });
+});
+
+describe('parsearAIP: errores controlados', () => {
+  it('lanza "No se detectó la tabla PRKG en el HTML" si no hay tabla PRKG', () => {
+    const html = '<html><body><table><tr><th>RWY</th><th>Longitud</th></tr><tr><td>14L</td><td>3500</td></tr></table></body></html>';
+    assert.throws(() => parsearAIPDetallado(html, 'LEMD'), (error: unknown) => {
+      return error instanceof Error && error.message === ERROR_TABLA_PRKG;
+    });
+    // El texto PRKG en una celda suelta no basta: hacen falta las cabeceras.
+    const senuelo = '<table><tr><th>Notas</th></tr><tr><td>PRKG 1 a 10 según COORD</td></tr></table>';
+    assert.throws(() => parsearAIPDetallado(senuelo, 'LEMD'), new RegExp(ERROR_TABLA_PRKG));
+  });
+
+  it('lanza error con HTML vacío o ICAO no válido', () => {
+    assert.throws(() => parsearAIPDetallado('   ', 'LEMD'), /vacío/);
+    assert.throws(() => parsearAIPDetallado('<table></table>', 'LE'), /Código de aeropuerto/);
+    assert.throws(() => parsearAIPDetallado('<table></table>', '../LEMD'), /Código de aeropuerto/);
+  });
+
+  it('devuelve 0 stands (sin lanzar) si la tabla PRKG existe pero no tiene filas válidas', () => {
+    const html = '<table><thead><tr><th>PRKG</th><th>RAMPA</th><th>COORD</th></tr></thead><tbody><tr><td>1</td><td>R1</td><td>mal</td></tr></tbody></table>';
+    const resultado = parsearAIPDetallado(html, 'LEMD');
+    assert.equal(resultado.stands.length, 0);
+    assert.equal(resultado.avisos.length, 1);
+  });
+});
+
+describe('interpretarSalida', () => {
+  it('interpreta textos y códigos de ENAIRE', () => {
+    assert.equal(interpretarSalida(''), 'desconocida');
+    assert.equal(interpretarSalida('-'), 'desconocida');
+    assert.equal(interpretarSalida('–'), 'desconocida');
+    assert.equal(interpretarSalida('Autónoma'), 'autonoma');
+    assert.equal(interpretarSalida('AUTONOMA'), 'autonoma');
+    assert.equal(interpretarSalida('auto'), 'autonoma');
+    assert.equal(interpretarSalida('Remolcada'), 'remolcada');
+    assert.equal(interpretarSalida('R'), 'remolcada');
+    assert.equal(interpretarSalida('R (7)'), 'remolcada');
+    assert.equal(interpretarSalida('A'), 'autonoma');
+    assert.equal(interpretarSalida('A/R'), 'ambas');
+    assert.equal(interpretarSalida('A-R'), 'ambas');
+    assert.equal(interpretarSalida('A - R'), 'ambas');
+    assert.equal(interpretarSalida('A–R (2)'), 'ambas');
+    assert.equal(interpretarSalida('R/A'), 'ambas');
+    assert.equal(interpretarSalida('A y R'), 'ambas');
+    assert.equal(interpretarSalida('A o R'), 'ambas');
+    assert.equal(interpretarSalida('Ambas'), 'ambas');
+    assert.equal(interpretarSalida('Autónoma y remolcada'), 'ambas');
+    assert.equal(interpretarSalida('Remolcada o autónoma'), 'ambas');
+    assert.equal(interpretarSalida('- (1)'), 'desconocida');
+    assert.equal(interpretarSalida('otra cosa'), 'desconocida');
+  });
+});
+
+describe('extraerIncompatibilidades', () => {
+  it('extrae tokens alfanuméricos tras INCOMP. separados por comas o espacios', () => {
+    assert.deepEqual(extraerIncompatibilidades('INCOMP. 420, 422'), ['420', '422']);
+    assert.deepEqual(extraerIncompatibilidades('INCOMP 420 422'), ['420', '422']);
+    assert.deepEqual(extraerIncompatibilidades('400 Hz – A/C, INCOMP. T7'), ['T7']);
+    assert.deepEqual(extraerIncompatibilidades('INCOMP. 13B, 13C'), ['13B', '13C']);
+    assert.deepEqual(extraerIncompatibilidades('HEL MAX DIM 14 mINCOMP. 7D (6)'), ['7D']);
+    assert.deepEqual(extraerIncompatibilidades('INCOMP. 78\nPUSH-BACK si PRKG 8 ocupado (2)'), ['78']);
+    assert.deepEqual(extraerIncompatibilidades('INCOMP. 421, 421'), ['421']);
+    // Comas o guiones: "50-52" son dos stands independientes (50 y 52).
+    assert.deepEqual(extraerIncompatibilidades('INCOMP. 50-52'), ['50', '52']);
+    assert.deepEqual(extraerIncompatibilidades('INCOMP. T12-T13, 14'), ['T12', 'T13', '14']);
+    assert.deepEqual(extraerIncompatibilidades('INCOMP. 523–525'), ['523', '525']);
+    // Un designador conocido con guion (PE-15) se conserva entero.
+    assert.deepEqual(extraerIncompatibilidades('INCOMP. PE-15, 50-52', new Set(['PE-15'])), [
+      'PE-15',
+      '50',
+      '52',
+    ]);
+    assert.deepEqual(extraerIncompatibilidades('Sin observaciones'), []);
+    assert.deepEqual(extraerIncompatibilidades('–'), []);
+  });
+});
+
+describe('parsearAIP: aeronave máxima, USE desde HEL/GA y envergadura en metros', () => {
+  const html = `<!DOCTYPE html><html><head><title>AIP LEMD</title></head><body>
+  <table class="table_normal">
+    <thead><tr>
+      <th><p>PRKG</p></th><th><p>RAMP</p></th><th><p>COORD</p></th><th><p>EXIT</p></th>
+      <th><p>MAX_ACFT</p></th><th><p>NOSE_TO</p></th><th><p>REMARKS</p></th>
+    </tr></thead>
+    <tbody>
+      <tr><td><p>01</p></td><td><p>A</p></td><td><p>393253.57N 0024323.17E</p></td><td><p>A</p></td><td><p>A320</p></td><td><p>–</p></td><td><p>INCOMP. 02.</p></td></tr>
+      <tr><td><p>02</p></td><td><p>A</p></td><td><p>393253.57N 0024323.17E</p></td><td><p>R</p></td><td><p>30 m (4)</p></td><td><p>–</p></td><td><p>–</p></td></tr>
+      <tr><td><p>03</p></td><td><p>A</p></td><td><p>393253.57N 0024323.17E</p></td><td><p>A</p></td><td><p>PA34</p></td><td><p>–</p></td><td><p>GA MAX SPAN 11.86 m</p><p>INCOMP. 02.</p></td></tr>
+      <tr><td><p>04</p></td><td><p>A</p></td><td><p>393253.57N 0024323.17E</p></td><td><p>R</p></td><td><p>EC45</p></td><td><p>–</p></td><td><p>Uso exclusivo HEL // Exclusive HEL use.</p></td></tr>
+      <tr><td><p>05</p></td><td><p>A</p></td><td><p>393253.57N 0024323.17E</p></td><td><p>R</p></td><td><p>B738</p></td><td><p>–</p></td><td><p>HEL MAX DIM 14 m</p><p>INCOMP. 04.</p></td></tr>
+      <tr><td><p>06</p></td><td><p>A</p></td><td><p>393253.57N 0024323.17E</p></td><td><p>R</p></td><td><p>C172</p></td><td><p>–</p></td><td><p>AVIACIÓN GENERAL</p></td></tr>
+      <tr><td><p>07</p></td><td><p>A</p></td><td><p>393253.57N 0024323.17E</p></td><td><p>R</p></td><td><p>HEL MAX LEN 19.50 m</p></td><td><p>–</p></td><td><p>–</p></td></tr>
+    </tbody>
+  </table></body></html>`;
+
+  const resultado = parsearAIPDetallado(html, 'LEMD');
+  const stand = (designador: string) => resultado.stands.find((s) => s.designador === designador);
+
+  it('lee la columna REMARKS y extrae MAX ACFT tal cual (incluidos metros)', () => {
+    assert.equal(resultado.avisos.length, 0, JSON.stringify(resultado.avisos));
+    assert.equal(resultado.stands.length, 7);
+    assert.equal(stand('01')?.maxAcft, 'A320');
+    assert.equal(stand('01')?.wingspanM, undefined);
+    assert.equal(stand('01')?.use, undefined);
+    assert.deepEqual(stand('01')?.incompatibilidades, ['02']);
+    assert.equal(stand('02')?.maxAcft, '30 m (4)');
+    assert.equal(stand('02')?.wingspanM, 30);
+    assert.equal(stand('02')?.use, undefined);
+  });
+
+  it('deduce USE P de GA/AVIACIÓN GENERAL y la envergadura de MAX SPAN', () => {
+    assert.equal(stand('03')?.use, 'P');
+    assert.equal(stand('03')?.wingspanM, 11.86);
+    assert.deepEqual(stand('03')?.incompatibilidades, ['02']);
+    assert.equal(stand('06')?.use, 'P');
+    assert.equal(stand('06')?.wingspanM, undefined);
+  });
+
+  it('deduce USE H de HEL y no confunde MAX DIM con MAX LEN (extrae el largo)', () => {
+    assert.equal(stand('04')?.use, 'H');
+    assert.equal(stand('04')?.wingspanM, undefined);
+    assert.equal(stand('05')?.use, 'H');
+    assert.equal(stand('05')?.wingspanM, 14);
+    assert.deepEqual(stand('05')?.incompatibilidades, ['04']);
+    assert.equal(stand('07')?.maxAcft, 'HEL MAX LEN 19.50 m');
+    assert.equal(stand('07')?.use, 'H');
+    assert.equal(stand('07')?.wingspanM, undefined);
+    assert.equal(stand('07')?.lengthM, 19.5);
+    assert.equal(stand('07')?.heightM, undefined);
+  });
+});
