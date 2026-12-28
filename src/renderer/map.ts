@@ -1,6 +1,6 @@
 // Mapa Leaflet con un marcador por stand. La capa base puede ser OpenStreetMap
 // (por defecto), Google Maps o Satélite; el modo oscuro se consigue con un
-// filtro CSS sobre las teselas.
+// filtro CSS sobre las teselas, solo cuando la capa base es OpenStreetMap.
 import * as L from 'leaflet';
 import '@geoman-io/leaflet-geoman-free';
 import type { Coordenada, Stand } from '../shared/types';
@@ -209,6 +209,7 @@ export class MapaStands {
     this.mapa = L.map(contenedor, { zoomControl: true, minZoom: 3, maxZoom: 20 });
     this.mapa.setView([40.4, -3.6], 6);
 
+    this.aplicarClaseTipoMapa();
     this.capaBase = this.crearCapaBase(this.tipoMapa);
     this.capaBase.addTo(this.mapa);
 
@@ -416,10 +417,20 @@ export class MapaStands {
     return L.tileLayer(capa.url, { maxZoom: capa.zoomMaximo, attribution: capa.atribucion });
   }
 
+  // Marca el contenedor con el tipo de mapa activo. El filtro oscuro de las
+  // teselas solo se aplica con OpenStreetMap.
+  private aplicarClaseTipoMapa(): void {
+    const contenedorMapa = this.mapa.getContainer();
+    for (const tipo of Object.keys(CAPAS_MAPA) as TipoMapa[]) {
+      contenedorMapa.classList.toggle(`mapa--base-${tipo}`, tipo === this.tipoMapa);
+    }
+  }
+
   // Cambia el mapa base: OpenStreetMap, Google Maps o Satélite.
   setTipoMapa(tipo: TipoMapa): void {
     if (tipo === this.tipoMapa) return;
     this.tipoMapa = tipo;
+    this.aplicarClaseTipoMapa();
     this.mapa.removeLayer(this.capaBase);
     this.capaBase = this.crearCapaBase(tipo);
     this.capaBase.addTo(this.mapa);

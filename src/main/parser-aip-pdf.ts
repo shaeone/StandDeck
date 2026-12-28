@@ -11,10 +11,10 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 // El worker se importa en el mismo proceso: registra globalThis.pdfjsWorker y pdfjs lo
 // usa como "fake worker" sin cargar ningún fichero externo (funciona empaquetado).
 import 'pdfjs-dist/legacy/build/pdf.worker.mjs';
-import type { AvisoParseo, StandAIP } from '../shared/types';
+import type { AvisoParseo, IncompatibilidadNoDescifrable, StandAIP } from '../shared/types';
 import { parsearCoordenadaDMS } from '../shared/coords';
 import { detectarIcaoEnTexto } from '../shared/coherencia';
-import { extraerIncompatibilidades, interpretarSalida, type ResultadoParserAIP } from './parser-aip';
+import { analizarIncompatibilidades, interpretarSalida, type ResultadoParserAIP } from './parser-aip';
 import { interpretarDimensionesAip, interpretarUsoAip } from '../shared/aircraft-db';
 
 export const ERROR_TABLA_PRKG_PDF = 'No se detectó la tabla PRKG en el PDF';
@@ -276,6 +276,7 @@ export async function parsearAIPDesdePdf(datos: Uint8Array, icao: string): Promi
   }
 
   const avisos: AvisoParseo[] = [];
+  const noDescifrables: IncompatibilidadNoDescifrable[] = [];
   const filas: FilaEnCurso[] = [];
   let icaoDetectado: string | null = null;
   let cabecerasEncontradas = 0;
@@ -398,6 +399,16 @@ export async function parsearAIPDesdePdf(datos: Uint8Array, icao: string): Promi
     vistos.add(clave);
     const observaciones = fila.observaciones.join('\n');
     const maxAcft = limpiarGuion(fila.maxAcft);
+    const analisis = analizarIncompatibilidades(observaciones, conocidos);
+    for (const textoNoDescifrable of analisis.noDescifrables) {
+      noDescifrables.push({ designador: fila.designador, texto: textoNoDescifrable });
+      avisos.push({
+        fila: indice + 1,
+        mensaje:
+          `Fila ${indice + 1} (${fila.designador}): incompatibilidad condicional no descifrable; ` +
+          `se omite «${textoNoDescifrable}»`,
+      });
+    }
     const stand: StandAIP = {
       icao: codigo,
       designador: fila.designador,
@@ -406,7 +417,7 @@ export async function parsearAIPDesdePdf(datos: Uint8Array, icao: string): Promi
       lon: fila.lon,
       salida: interpretarSalida(fila.salida),
       maxAcft,
-      incompatibilidades: extraerIncompatibilidades(observaciones, conocidos),
+      incompatibilidades: analisis.designadores,
     };
     const use = interpretarUsoAip(`${maxAcft}\n${observaciones}`);
     if (use !== '') stand.use = use;
@@ -417,5 +428,5 @@ export async function parsearAIPDesdePdf(datos: Uint8Array, icao: string): Promi
     stands.push(stand);
   });
 
-  return { stands, avisos, icaoDetectado, paginas: totalPaginas };
+  return { stands, avisos, noDescifrables, icaoDetectado, paginas: totalPaginas };
 }

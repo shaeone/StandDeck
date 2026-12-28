@@ -5,6 +5,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   ERROR_TABLA_PRKG,
+  analizarIncompatibilidades,
   extraerIncompatibilidades,
   interpretarSalida,
   parsearAIPDetallado,
@@ -123,6 +124,50 @@ describe('parsearAIP con HTML real del AIP de ENAIRE', () => {
   });
 });
 
+describe('parsearAIP con incompatibilidades condicionales (LECO PDC 1)', () => {
+  const resultado = parsearAIPDetallado(leerFixture('LECO-pdc-1.html'), 'LECO');
+  const stand = (designador: string) => resultado.stands.find((s) => s.designador === designador);
+
+  it('importa todos los stands y solo los designadores legibles de sus incompatibilidades', () => {
+    assert.equal(resultado.stands.length, 16);
+    assert.deepEqual(stand('5')?.incompatibilidades, ['5A', '5B', '5C']);
+    assert.deepEqual(stand('5A')?.incompatibilidades, ['5', '5C']);
+    assert.deepEqual(stand('5B')?.incompatibilidades, ['5', '5C']);
+    assert.deepEqual(stand('5C')?.incompatibilidades, ['5', '5A', '5B']);
+    assert.deepEqual(stand('6')?.incompatibilidades, ['H3']);
+    assert.deepEqual(stand('11')?.incompatibilidades, ['11A', 'H2']);
+    assert.deepEqual(stand('H1')?.incompatibilidades, ['11A', '12', '13']);
+    assert.deepEqual(stand('H2')?.incompatibilidades, ['11', '11A', '12']);
+    assert.deepEqual(stand('H3')?.incompatibilidades, ['6']);
+  });
+
+  it('no mete palabras del texto condicional ni notas de medidas como designadores', () => {
+    const conocidos = new Set(resultado.stands.map((s) => s.designador));
+    for (const s of resultado.stands) {
+      for (const incompat of s.incompatibilidades) {
+        assert.ok(conocidos.has(incompat), `${s.designador}: designador no válido "${incompat}"`);
+      }
+    }
+    const texto = resultado.stands.flatMap((s) => s.incompatibilidades).join(' ');
+    assert.doesNotMatch(texto, /MAX|SPAN|ENTRADA|OPERACIONES|AERONAVES|BELL|EC-225|WITH/i);
+  });
+
+  it('notifica las incompatibilidades condicionales omitidas como no descifrables', () => {
+    assert.deepEqual(resultado.noDescifrables, [
+      { designador: '5C', texto: 'entrada si PRKG 4 está ocupado' },
+      { designador: 'H1', texto: 'con operaciones simultáneas en H2, salvo Bell 212 y EC-225 remolcado' },
+      { designador: 'H2', texto: 'con operaciones simultáneas en H1' },
+      { designador: 'H3', texto: 'con aeronaves con calle de entrada a hangar escuela de vuelo' },
+    ]);
+    assert.equal(resultado.avisos.length, 4);
+    const avisos = resultado.avisos.map((aviso) => `${aviso.fila} ${aviso.mensaje}`).join('\n');
+    assert.match(avisos, /5C.*no descifrable.*entrada si PRKG 4 está ocupado/);
+    assert.match(avisos, /H1.*no descifrable/);
+    assert.match(avisos, /H2.*no descifrable/);
+    assert.match(avisos, /H3.*no descifrable/);
+  });
+});
+
 describe('parsearAIP: errores controlados', () => {
   it('lanza "No se detectó la tabla PRKG en el HTML" si no hay tabla PRKG', () => {
     const html = '<html><body><table><tr><th>RWY</th><th>Longitud</th></tr><tr><td>14L</td><td>3500</td></tr></table></body></html>';
@@ -196,6 +241,51 @@ describe('extraerIncompatibilidades', () => {
     ]);
     assert.deepEqual(extraerIncompatibilidades('Sin observaciones'), []);
     assert.deepEqual(extraerIncompatibilidades('–'), []);
+  });
+});
+
+describe('analizarIncompatibilidades', () => {
+  it('separa la lista legible de la condición y omite las palabras que no son stands', () => {
+    const conocidos = new Set(['4', '5', '5A', '5B', '5C', 'H2']);
+    assert.deepEqual(
+      analizarIncompatibilidades(
+        'INCOMP. 5, 5A, 5B INCOMP. entrada si PRKG 4 está ocupado // entry if PRKG 4 is occupied.',
+        conocidos,
+      ),
+      { designadores: ['5', '5A', '5B'], noDescifrables: ['entrada si PRKG 4 está ocupado'] },
+    );
+    assert.deepEqual(
+      analizarIncompatibilidades(
+        'INCOMP. con operaciones simultáneas en H2, salvo Bell 212 y EC-225 remolcado // with simultaneous operations on H2, except for Bell 212 and EC-225 when towed.',
+        conocidos,
+      ),
+      {
+        designadores: [],
+        noDescifrables: ['con operaciones simultáneas en H2, salvo Bell 212 y EC-225 remolcado'],
+      },
+    );
+  });
+
+  it('ignora las notas de medidas tras la lista de designadores sin avisar', () => {
+    assert.deepEqual(analizarIncompatibilidades('INCOMP. 5, 5C MAX SPAN 19 m (1)', new Set(['5', '5C'])), {
+      designadores: ['5', '5C'],
+      noDescifrables: [],
+    });
+    assert.deepEqual(analizarIncompatibilidades('INCOMP. H3 MAX SPAN 18 m', new Set(['H3'])), {
+      designadores: ['H3'],
+      noDescifrables: [],
+    });
+  });
+
+  it('admite varias listas INCOMP en el mismo párrafo y conectores entre designadores', () => {
+    assert.deepEqual(
+      analizarIncompatibilidades('INCOMP. 5, 5A, 5B INCOMP. entrada si PRKG 4 está ocupado', new Set(['4', '5', '5A', '5B'])),
+      { designadores: ['5', '5A', '5B'], noDescifrables: ['entrada si PRKG 4 está ocupado'] },
+    );
+    assert.deepEqual(analizarIncompatibilidades('INCOMP. 5 y 6', new Set(['5', '6'])), {
+      designadores: ['5', '6'],
+      noDescifrables: [],
+    });
   });
 });
 

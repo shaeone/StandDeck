@@ -200,6 +200,7 @@ function combinarParseados(parseados: readonly ParseadoAip[], nombres: readonly 
       nombre: nombres[indice] ?? `documento ${indice + 1}`,
       stands: documento.parseo.stands,
       avisos: documento.parseo.avisos,
+      noDescifrables: documento.parseo.noDescifrables,
     })),
   );
 }
@@ -219,6 +220,15 @@ function procesarCargaAip(
 ): ResultadoCargaAip {
   const cabecera = `Carga de AIP de ${codigo} (${fuente})`;
   const resumen = { stands: parseo.stands.length, avisos: parseo.avisos.length, errores: 0 };
+  const totalNoDescifrables = parseo.noDescifrables.length;
+  const notaNoDescifrables =
+    totalNoDescifrables === 0
+      ? ''
+      : ` ${totalNoDescifrables} ${
+          totalNoDescifrables === 1
+            ? 'incompatibilidad condicional no descifrable omitida'
+            : 'incompatibilidades condicionales no descifrables omitidas'
+        }.`;
 
   guardarDocumentosRaw(codigo, documentos);
 
@@ -244,6 +254,7 @@ function procesarCargaAip(
         resumen,
         avisos: parseo.avisos,
         errores: [],
+        noDescifrables: parseo.noDescifrables,
       };
     }
 
@@ -265,13 +276,21 @@ function procesarCargaAip(
       : '';
 
     const aipPrevio = persistencia.cargarAipOriginal(codigo);
-    const revision = calcularRevisionAip(codigo, standsActuales, parseo.stands, aipPrevio);
+    const revision = calcularRevisionAip(
+      codigo,
+      standsActuales,
+      parseo.stands,
+      aipPrevio,
+      parseo.noDescifrables,
+    );
     if (!hayCambios(revision)) {
       // Sin cambios: el AIP nuevo pasa a ser el original de referencia.
       persistencia.guardarAipOriginal(codigo, parseo.stands);
       persistencia.eliminarAipPendiente(codigo);
       const mensaje =
-        `El AIP de ${codigo} no tiene cambios respecto a los ${existentes.length} stands guardados.` + notaMedidasTexto;
+        `El AIP de ${codigo} no tiene cambios respecto a los ${existentes.length} stands guardados.` +
+        notaMedidasTexto +
+        notaNoDescifrables;
       persistencia.registrarLogParseo(
         codigo,
         lineasDeLog(cabecera, resumen, avisosLog, [
@@ -288,6 +307,7 @@ function procesarCargaAip(
         avisos: parseo.avisos,
         errores: [],
         avisosMedidas,
+        noDescifrables: parseo.noDescifrables,
       };
     }
 
@@ -297,13 +317,15 @@ function procesarCargaAip(
     const mensaje =
       `El AIP de ${codigo} tiene cambios: ${camposCambiados} campos en ${revision.modificados.length} stands, ` +
       `${revision.altas.length} nuevos y ${revision.bajas.length} desaparecidos. ` +
-      'Revisa y elige qué aplicar; el resto de datos AIP todavía no se ha modificado.' + notaMedidasTexto;
+      'Revisa y elige qué aplicar; el resto de datos AIP todavía no se ha modificado.' +
+      notaMedidasTexto +
+      notaNoDescifrables;
     persistencia.registrarLogParseo(
       codigo,
       lineasDeLog(cabecera, resumen, avisosLog, [
         `Recarga pendiente de revisión (el AIP tiene ${parseo.stands.length} stands): ` +
           `${revision.modificados.length} modificados (${camposCambiados} campos), ${revision.altas.length} nuevos, ` +
-          `${revision.bajas.length} desaparecidos, ${revision.omitidos} omitidos. No se modifica el resto de stands.json.`,
+          `${revision.bajas.length} desaparecidos, ${revision.omitidos} omitidos. No se modifica el resto de stands.json.${notaNoDescifrables}`,
         rutasPendientes.length === 1
           ? `Documento guardado en ${rutasPendientes[0]}.`
           : `Documentos guardados en ${rutasPendientes.join(', ')}.`,
@@ -321,6 +343,7 @@ function procesarCargaAip(
       idRevision,
       revision,
       avisosMedidas,
+      noDescifrables: parseo.noDescifrables,
     };
   }
 
@@ -340,6 +363,7 @@ function procesarCargaAip(
       resumen,
       avisos: parseo.avisos,
       errores: [],
+      noDescifrables: parseo.noDescifrables,
     };
   }
 
@@ -361,7 +385,7 @@ function procesarCargaAip(
     throw error;
   }
 
-  const mensaje = `${resumen.stands} stands parseados, ${resumen.avisos} warnings, 0 errores`;
+  const mensaje = `${resumen.stands} stands parseados, ${resumen.avisos} warnings, 0 errores${notaNoDescifrables}`;
   persistencia.registrarLogParseo(
     codigo,
     lineasDeLog(cabecera, resumen, parseo.avisos, [
@@ -376,6 +400,7 @@ function procesarCargaAip(
     resumen,
     avisos: parseo.avisos,
     errores: [],
+    noDescifrables: parseo.noDescifrables,
   };
 }
 

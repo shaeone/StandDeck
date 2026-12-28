@@ -178,6 +178,13 @@ export interface ResumenCargaAip {
 
 export type EstadoCargaAip = 'cargada' | 'revision-pendiente' | 'sin-cambios';
 
+// Incompatibilidad condicional o texto que el parser no puede descifrar como
+// lista de stands. Se omite y se notifica en la revisión de cambios.
+export interface IncompatibilidadNoDescifrable {
+  designador: string;
+  texto: string;
+}
+
 export interface ResultadoCargaAip {
   icao: string;
   estado: EstadoCargaAip;
@@ -186,6 +193,8 @@ export interface ResultadoCargaAip {
   resumen: ResumenCargaAip;
   avisos: AvisoParseo[];
   errores: AvisoParseo[];
+  // Incompatibilidades condicionales omitidas por no poder descifrarse.
+  noDescifrables?: IncompatibilidadNoDescifrable[];
   // Solo en 'revision-pendiente' con cambios: revisión a mostrar y su identificador.
   idRevision?: string;
   revision?: RevisionAip;
@@ -224,6 +233,8 @@ export interface RevisionAip {
   altas: StandAIP[]; // en el AIP nuevo y no existían
   bajas: Array<{ id: string; designador: string }>; // venían del AIP y ya no están
   omitidos: number; // eliminados en la app que siguen en el AIP: no se re-añaden
+  // Incompatibilidades condicionales que no se pueden descifrar: se omiten y se avisan.
+  noDescifrables: IncompatibilidadNoDescifrable[];
 }
 
 // Cambios marcados para aplicar por el usuario.
@@ -249,6 +260,7 @@ export interface ResumenCambiosAip {
   altas: number;
   bajas: number;
   omitidos: number;
+  noDescifrables: number; // incompatibilidades condicionales omitidas
 }
 
 // Estado de la comprobación del AIP de un aeropuerto sin modificar sus datos.

@@ -800,8 +800,9 @@ body.redimensionando {
 }
 
 /* Mapa oscuro y sobrio sin API: invierte y desatura solo las teselas de
-   OpenStreetMap; los marcadores, el rectángulo y los popups no se filtran. */
-.leaflet-tile-pane {
+   OpenStreetMap; con Google Maps y Satélite no se aplica ningún filtro. Los
+   marcadores, el rectángulo y los popups no se filtran. */
+.mapa--base-osm .leaflet-tile-pane {
   filter: grayscale(1) invert(1) brightness(0.86) contrast(0.7);
 }
 

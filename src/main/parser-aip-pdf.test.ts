@@ -105,10 +105,17 @@ describe('parsearAIPDesdePdf con los PDF reales de LEMD (PDC 1 y PDC 2)', () => 
     assert.equal(resultado.stands.filter((stand) => stand.salida === 'ambas').length, 5);
   });
 
-  it('PDC 2: 192 stands, sin avisos, con rampa y coordenadas en la zona norte', async () => {
+  it('PDC 2: 192 stands, con rampa, coordenadas en la zona norte y avisos de incompatibilidades condicionales', async () => {
     const resultado = await parsearAIPDesdePdf(leerPdf('LEMD-pdc-2.pdf'), 'LEMD');
     assert.equal(resultado.icaoDetectado, 'LEMD');
-    assert.equal(resultado.avisos.length, 0, JSON.stringify(resultado.avisos.slice(0, 3)));
+    // Los stands 574 y 576 tienen una incompatibilidad condicional ("y si hay un
+    // B762, B763 o B764"): se omite y se avisa como no descifrable.
+    assert.equal(resultado.avisos.length, 2, JSON.stringify(resultado.avisos.slice(0, 3)));
+    assert.deepEqual(resultado.noDescifrables, [
+      { designador: '574', texto: 'y si hay un B762, B763 o B764' },
+      { designador: '576', texto: 'y si hay un B762, B763 o B764' },
+    ]);
+    assert.match(resultado.avisos[0]?.mensaje ?? '', /574.*no descifrable/);
     assert.equal(resultado.stands.length, 192);
     assert.equal(new Set(resultado.stands.map((stand) => stand.designador)).size, 192);
 
@@ -126,19 +133,26 @@ describe('parsearAIPDesdePdf con los PDF reales de LEMD (PDC 1 y PDC 2)', () => 
     // "(1) INCOMP. 523-525": los paréntesis de la nota no se mezclan con los tokens
     // y el guion separa dos stands independientes (523 y 525).
     assert.deepEqual(s526?.incompatibilidades, ['523', '525']);
+    // Los tipos de aeronave de la condición no se importan como stands.
+    assert.deepEqual(resultado.stands.find((stand) => stand.designador === '574')?.incompatibilidades, ['573', '576']);
+    assert.deepEqual(resultado.stands.find((stand) => stand.designador === '576')?.incompatibilidades, ['577', '574']);
+    const incompatibilidades = resultado.stands.flatMap((stand) => stand.incompatibilidades);
+    assert.ok(incompatibilidades.every((designador) => !/^B76[234]$/.test(designador)));
   });
 
-  it('PDC 1 + PDC 2 combinados: 413 stands únicos, sin avisos ni duplicados', async () => {
+  it('PDC 1 + PDC 2 combinados: 413 stands únicos, sin duplicados y con los avisos de la PDC 2', async () => {
     const pdc1 = await parsearAIPDesdePdf(leerPdf('LEMD-pdc-1.pdf'), 'LEMD');
     const pdc2 = await parsearAIPDesdePdf(leerPdf('LEMD-pdc-2.pdf'), 'LEMD');
     const combinado = combinarResultadosAip([
-      { nombre: 'LEMD-pdc-1.pdf', stands: pdc1.stands, avisos: pdc1.avisos },
-      { nombre: 'LEMD-pdc-2.pdf', stands: pdc2.stands, avisos: pdc2.avisos },
+      { nombre: 'LEMD-pdc-1.pdf', stands: pdc1.stands, avisos: pdc1.avisos, noDescifrables: pdc1.noDescifrables },
+      { nombre: 'LEMD-pdc-2.pdf', stands: pdc2.stands, avisos: pdc2.avisos, noDescifrables: pdc2.noDescifrables },
     ]);
 
     assert.equal(combinado.stands.length, 413);
     assert.equal(new Set(combinado.stands.map((stand) => stand.designador)).size, 413);
-    assert.equal(combinado.avisos.length, 0, JSON.stringify(combinado.avisos.slice(0, 3)));
+    assert.equal(combinado.avisos.length, 2, JSON.stringify(combinado.avisos.slice(0, 3)));
+    assert.equal(combinado.noDescifrables.length, 2);
+    assert.match(combinado.avisos[0]?.mensaje ?? '', /^\[LEMD-pdc-2\.pdf\].*no descifrable/);
     assert.ok(combinado.stands.some((stand) => stand.designador === 'T36'));
     // PDC 2 conserva sus datos al unirse después de la PDC 1.
     const s526 = combinado.stands.find((stand) => stand.designador === '526');

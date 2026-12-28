@@ -1,18 +1,20 @@
 // Unión de los resultados del parser de varios documentos del AIP (p. ej. las
 // dos cartas PDC de LEMD) en un único conjunto de stands para compararlo con
 // lo que ya hay cargado en la aplicación.
-import type { AvisoParseo, StandAIP } from './types';
+import type { AvisoParseo, IncompatibilidadNoDescifrable, StandAIP } from './types';
 import { claveDesignador, copiarStandAIP } from './fusion';
 
 export interface EntradaAipParseada {
   nombre: string;
   stands: readonly StandAIP[];
   avisos: readonly AvisoParseo[];
+  noDescifrables?: readonly IncompatibilidadNoDescifrable[];
 }
 
 export interface ResultadoCombinacionAip {
   stands: StandAIP[];
   avisos: AvisoParseo[];
+  noDescifrables: IncompatibilidadNoDescifrable[];
 }
 
 // Une los stands de todos los documentos en orden. Si un designador aparece en
@@ -21,10 +23,14 @@ export interface ResultadoCombinacionAip {
 export function combinarResultadosAip(entradas: readonly EntradaAipParseada[]): ResultadoCombinacionAip {
   const stands: StandAIP[] = [];
   const avisos: AvisoParseo[] = [];
+  const noDescifrables: IncompatibilidadNoDescifrable[] = [];
   const variosDocumentos = entradas.length > 1;
   const origenPorClave = new Map<string, string>();
 
   for (const entrada of entradas) {
+    for (const entradaNoDescifrable of entrada.noDescifrables ?? []) {
+      noDescifrables.push({ ...entradaNoDescifrable });
+    }
     for (const aviso of entrada.avisos) {
       avisos.push(
         variosDocumentos ? { ...aviso, mensaje: `[${entrada.nombre}] ${aviso.mensaje}` } : { ...aviso },
@@ -46,5 +52,5 @@ export function combinarResultadosAip(entradas: readonly EntradaAipParseada[]): 
     }
   }
 
-  return { stands, avisos };
+  return { stands, avisos, noDescifrables };
 }

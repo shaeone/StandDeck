@@ -1144,13 +1144,23 @@ class Aplicacion {
     this.registrarAvisos(resultado.avisosMedidas ?? [], ` (ver logs/${icao}-parseo.log)`);
     this.registrarErrores(resultado.errores, ` (ver logs/${icao}-parseo.log)`);
     const diferenciasMedidas = resultado.avisosMedidas?.length ?? 0;
+    const noDescifrables = resultado.noDescifrables?.length ?? 0;
+    const notasCarga: string[] = [];
+    if (diferenciasMedidas > 0) notasCarga.push(`${diferenciasMedidas} diferencias de medidas`);
+    if (noDescifrables > 0) {
+      notasCarga.push(
+        noDescifrables === 1
+          ? '1 incompatibilidad no descifrable omitida'
+          : `${noDescifrables} incompatibilidades no descifrables omitidas`,
+      );
+    }
 
     if (estado === 'cargada') {
       if (resumen.stands === 0) {
         this.toasts.mostrar(`El AIP de ${icao} no contiene stands válidos`, 'aviso', 6000);
-      } else if (diferenciasMedidas > 0) {
+      } else if (notasCarga.length > 0) {
         this.toasts.mostrar(
-          `AIP de ${icao} cargado: ${resultado.stands.length} stands (${diferenciasMedidas} diferencias de medidas)`,
+          `AIP de ${icao} cargado: ${resultado.stands.length} stands (${notasCarga.join('; ')})`,
           'aviso',
           6500,
         );
@@ -1161,7 +1171,7 @@ class Aplicacion {
       return;
     }
     if (estado === 'sin-cambios') {
-      this.toasts.mostrar(mensaje, diferenciasMedidas > 0 ? 'aviso' : 'exito', 6000);
+      this.toasts.mostrar(mensaje, notasCarga.length > 0 ? 'aviso' : 'exito', 6000);
       return;
     }
     // 'revision-pendiente': con revisión se abre el diálogo; sin ella (0 stands) solo se avisa.

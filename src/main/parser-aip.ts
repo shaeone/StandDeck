@@ -7,14 +7,14 @@
 import { load } from 'cheerio/slim';
 import type { Cheerio, CheerioAPI } from 'cheerio/slim';
 import type { Element } from 'domhandler';
-import type { AvisoParseo, Salida, StandAIP } from '../shared/types';
+import type { AvisoParseo, IncompatibilidadNoDescifrable, Salida, StandAIP } from '../shared/types';
 import { parsearCoordenadaDMS } from '../shared/coords';
-import { separarTokenDesignadores } from '../shared/designadores';
 import { interpretarDimensionesAip, interpretarUsoAip } from '../shared/aircraft-db';
 
 export interface ResultadoParserAIP {
   stands: StandAIP[];
   avisos: AvisoParseo[];
+  noDescifrables: IncompatibilidadNoDescifrable[];
 }
 
 export const ERROR_TABLA_PRKG = 'No se detectó la tabla PRKG en el HTML';
@@ -159,37 +159,146 @@ export function interpretarSalida(texto: string): Salida {
   return 'desconocida';
 }
 
-// Extrae los designadores incompatibles de la celda de observaciones.
-// Cada párrafo que contiene "INCOMP." aporta sus tokens alfanuméricos separados
-// por comas, espacios o guiones ("50-52" = stands 50 y 52); las notas entre
-// paréntesis se descartan. `conocidos` son los designadores del aeropuerto: si
-// un token completo es uno de ellos (p. ej. "PE-15"), no se parte por el guion.
+// Palabras que pueden unir designadores en una lista ("5 y 6").
+const CONECTORES_INCOMPATIBILIDAD = new Set(['Y', 'E', 'O', 'U', 'AND']);
+
+// Notas de medidas o de empuje que pueden seguir a la lista de stands y que no
+// son condiciones ni incompatibilidades no descifrables.
+const NOTAS_TRAS_INCOMPATIBILIDAD = /^(?:MAX\b|D\s*MAX\b|SPAN\b|WINGSPAN\b|PUSH\s*[-–]?\s*BACK\b)/i;
+
+// Resuelve un token como designador de stand: un designador conocido (aunque no
+// lleve cifras) o un código alfanumérico con cifras. Con guiones ("50-52",
+// "T12-T13") se separa en designadores si el conjunto entero no es un
+// designador conocido (p. ej. "PE-15").
+function resolverDesignadorIncompatible(
+  token: string,
+  conocidos?: ReadonlySet<string>,
+): string[] | null {
+  const mayusculas = token.toUpperCase();
+  if (conocidos?.has(mayusculas) === true) return [mayusculas];
+  if (PALABRAS_INCOMPATIBILIDAD_IGNORADAS.has(mayusculas)) return null;
+  const partes = mayusculas.split(/[-–—]/);
+  if (partes.length > 1) {
+    const resultado: string[] = [];
+    for (const parte of partes) {
+      if (parte === '') return null;
+      if (conocidos?.has(parte) === true || /\d/.test(parte)) resultado.push(parte);
+      else return null;
+    }
+    return resultado;
+  }
+  if (/\d/.test(mayusculas)) return [mayusculas];
+  return null;
+}
+
+// Separa la lista inicial de designadores de un fragmento que sigue a "INCOMP.".
+// Devuelve los designadores y el texto restante que no forma parte de la lista.
+function separarListaIncompatibles(
+  texto: string,
+  conocidos?: ReadonlySet<string>,
+): { designadores: string[]; resto: string } {
+  const designadores: string[] = [];
+  let posicion = 0;
+  while (posicion < texto.length) {
+    const separador = /^[\s,;/&+\-–—]*/.exec(texto.slice(posicion))?.[0] ?? '';
+    posicion += separador.length;
+    if (posicion >= texto.length) break;
+    const restoTexto = texto.slice(posicion);
+    const coincidencia = /^[A-Za-z0-9]+(?:[-–—][A-Za-z0-9]+)*/.exec(restoTexto);
+    if (coincidencia === null) break;
+    const bruto = coincidencia[0];
+    const mayusculas = bruto.toUpperCase();
+    const fin = posicion + bruto.length;
+    if (CONECTORES_INCOMPATIBILIDAD.has(mayusculas) && designadores.length > 0) {
+      const trasConector = texto.slice(fin);
+      const separadorSiguiente = /^[\s,;/&+\-–—]*/.exec(trasConector)?.[0] ?? '';
+      const siguiente = /^[A-Za-z0-9]+(?:[-–—][A-Za-z0-9]+)*/.exec(
+        trasConector.slice(separadorSiguiente.length),
+      )?.[0];
+      if (siguiente !== undefined && resolverDesignadorIncompatible(siguiente, conocidos) !== null) {
+        posicion = fin;
+        continue;
+      }
+      const sobrante = trasConector.replace(/[\s,.;:/&+–—-]+/g, '');
+      if (sobrante === '') {
+        posicion = texto.length;
+        break;
+      }
+      break;
+    }
+    const resueltos = resolverDesignadorIncompatible(bruto, conocidos);
+    if (resueltos === null) break;
+    for (const designador of resueltos) {
+      if (!designadores.includes(designador)) designadores.push(designador);
+    }
+    posicion = fin;
+  }
+  const resto = texto
+    .slice(posicion)
+    .replace(/^[\s,.;:/&+–—-]+|[\s,.;:/&+–—-]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { designadores, resto };
+}
+
+// Analiza las observaciones de un stand:
+// - designadores: stands incompatibles que sí se pueden leer.
+// - noDescifrables: incompatibilidades condicionales o texto que no se puede
+//   descifrar como lista de stands (p. ej. "entrada si PRKG 4 está ocupado").
+// Cada párrafo puede tener varios "INCOMP."; la traducción tras "//" se ignora.
+export function analizarIncompatibilidades(
+  observaciones: string,
+  conocidos?: ReadonlySet<string>,
+): { designadores: string[]; noDescifrables: string[] } {
+  const designadores: string[] = [];
+  const noDescifrables: string[] = [];
+  const vistos = new Set<string>();
+
+  const anadir = (lista: readonly string[]): void => {
+    for (const designador of lista) {
+      const clave = designador.toUpperCase();
+      if (clave === '' || vistos.has(clave)) continue;
+      vistos.add(clave);
+      designadores.push(clave);
+    }
+  };
+
+  for (const parrafo of observaciones.split('\n')) {
+    // Sin exigir límite de palabra delante: en el HTML real hay celdas como
+    // "HEL MAX DIM 14 mINCOMP. 7D". Sí se excluye "INCOMPATIBLE".
+    const marcador = /INCOMP(?![A-Za-z])\.?/gi;
+    const posiciones: Array<{ inicio: number; fin: number }> = [];
+    let coincidencia: RegExpExecArray | null;
+    while ((coincidencia = marcador.exec(parrafo)) !== null) {
+      posiciones.push({ inicio: coincidencia.index, fin: coincidencia.index + coincidencia[0].length });
+    }
+    posiciones.forEach((posicion, indice) => {
+      const fin = posiciones[indice + 1]?.inicio ?? parrafo.length;
+      let segmento = parrafo.slice(posicion.fin, fin);
+      const separadorBilingue = segmento.indexOf('//');
+      if (separadorBilingue !== -1) segmento = segmento.slice(0, separadorBilingue);
+      segmento = segmento
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (segmento === '') return;
+      const { designadores: lista, resto } = separarListaIncompatibles(segmento, conocidos);
+      anadir(lista);
+      if (resto === '' || NOTAS_TRAS_INCOMPATIBILIDAD.test(resto)) return;
+      if (!noDescifrables.includes(resto)) noDescifrables.push(resto);
+    });
+  }
+
+  return { designadores, noDescifrables };
+}
+
+// Extrae los designadores incompatibles de la celda de observaciones. Las
+// incompatibilidades condicionales que no se pueden descifrar se omiten.
 export function extraerIncompatibilidades(
   observaciones: string,
   conocidos?: ReadonlySet<string>,
 ): string[] {
-  if (!/INCOMP/i.test(observaciones)) return [];
-  const resultado: string[] = [];
-  const vistos = new Set<string>();
-
-  for (const parrafo of observaciones.split('\n')) {
-    // Sin \b inicial: en el HTML real hay celdas como "HEL MAX DIM 14 mINCOMP. 7D".
-    const coincidencia = /INCOMP\.?\s*(.*)$/i.exec(parrafo);
-    if (coincidencia === null) continue;
-    const resto = (coincidencia[1] ?? '').replace(/\([^)]*\)/g, ' ');
-    for (const bruto of resto.split(/[\s,;]+/)) {
-      const token = bruto.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '').toUpperCase();
-      if (token === '' || !/[A-Z0-9]/.test(token)) continue;
-      if (PALABRAS_INCOMPATIBILIDAD_IGNORADAS.has(token)) continue;
-      for (const designador of separarTokenDesignadores(token, conocidos)) {
-        const clave = designador.toUpperCase();
-        if (clave === '' || PALABRAS_INCOMPATIBILIDAD_IGNORADAS.has(clave) || vistos.has(clave)) continue;
-        vistos.add(clave);
-        resultado.push(clave);
-      }
-    }
-  }
-  return resultado;
+  return analizarIncompatibilidades(observaciones, conocidos).designadores;
 }
 
 function buscarMapaDeColumnas($: CheerioAPI, $tabla: Cheerio<Element>): MapaColumnas | null {
@@ -251,8 +360,9 @@ function extraerStands(
 ): ResultadoParserAIP {
   const stands: StandAIP[] = [];
   const avisos: AvisoParseo[] = [];
+  const noDescifrables: IncompatibilidadNoDescifrable[] = [];
   const vistos = new Set<string>();
-  const observacionesPorStand: string[] = [];
+  const observacionesPorStand: Array<{ observaciones: string; fila: number }> = [];
 
   const enTbody = $tabla.find('tbody tr').toArray();
   const filasDatos =
@@ -320,15 +430,26 @@ function extraerStands(
       maxAcft: limpiarGuion(leer(mapa.maxAcft)),
       incompatibilidades: [],
     });
-    observacionesPorStand.push(observaciones);
+    observacionesPorStand.push({ observaciones, fila: numeroFila });
   });
 
   // Las incompatibilidades se extraen al conocer todos los designadores del
   // aeropuerto, para conservar los que llevan guion (p. ej. "PE-15").
   const conocidos = new Set(stands.map((stand) => stand.designador.toUpperCase()));
   stands.forEach((stand, indice) => {
-    const observaciones = observacionesPorStand[indice] ?? '';
-    stand.incompatibilidades = extraerIncompatibilidades(observaciones, conocidos);
+    const datosObservaciones = observacionesPorStand[indice] ?? { observaciones: '', fila: 0 };
+    const { observaciones, fila } = datosObservaciones;
+    const analisis = analizarIncompatibilidades(observaciones, conocidos);
+    stand.incompatibilidades = analisis.designadores;
+    for (const texto of analisis.noDescifrables) {
+      noDescifrables.push({ designador: stand.designador, texto });
+      avisos.push({
+        fila,
+        mensaje:
+          `Fila ${fila} (${stand.designador}): incompatibilidad condicional no descifrable; ` +
+          `se omite «${texto}»`,
+      });
+    }
     const use = interpretarUsoAip(`${stand.maxAcft}\n${observaciones}`);
     if (use !== '') stand.use = use;
     const dimensiones = interpretarDimensionesAip(stand.maxAcft, observaciones);
@@ -337,5 +458,5 @@ function extraerStands(
     if (dimensiones.heightM !== null) stand.heightM = dimensiones.heightM;
   });
 
-  return { stands, avisos };
+  return { stands, avisos, noDescifrables };
 }

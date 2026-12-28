@@ -23,7 +23,7 @@ funcionamiento y los detalles técnicos.
 ## Requisitos
 
 - Node.js 22 o superior y npm.
-- Conexión a internet para descargar las teselas del mapa (OpenStreetMap, Google Maps o Satélite) y el AIP. El modo oscuro del mapa se aplica con un filtro CSS sobre las teselas, sin API ni claves.
+- Conexión a internet para descargar las teselas del mapa (OpenStreetMap, Google Maps o Satélite) y el AIP. El modo oscuro del mapa se aplica con un filtro CSS sobre las teselas solo en OpenStreetMap, sin API ni claves; Google Maps y Satélite se muestran sin filtro.
 
 ## Puesta en marcha
 
@@ -118,8 +118,9 @@ npm run dist:linux # AppImage y deb de Linux (x64; requiere Linux)
   versión disponible», «Actualizada», «Sin conexión», «Actualizando…»…) y el
   botón **Actualizar base de aeronaves** para forzar la descarga y el parseo en
   cualquier momento.
-- **Mapa oscuro con menos contraste**: las teselas se invierten y desaturan con
-  un filtro CSS más suave (`contrast(0.7)`, `brightness(0.86)`).
+- **Mapa oscuro con menos contraste**: solo en OpenStreetMap, las teselas se
+  invierten y desaturan con un filtro CSS más suave (`contrast(0.7)`,
+  `brightness(0.86)`). Google Maps y Satélite no llevan filtro.
 - **Tipo de mapa**: selector en la leyenda para cambiar entre **OpenStreetMap**
   (por defecto), **Google Maps** y **Satélite**. La elección se guarda y se
   recupera al volver a abrir la aplicación.
@@ -171,6 +172,16 @@ duplicadas se avisan y se ignoran sin romper el parseo.
 Coordenadas: formato con separadores (`4*1*17:17.41"N 002*04*45.93"E`) y
 compacto de ENAIRE (`393253.57N 0024323.17E`).
 
+Incompatibilidades del AIP: de cada `INCOMP.` se importan solo los
+**designadores de stands que se pueden leer** (la lista que va al principio).
+Las notas de medidas (`MAX SPAN`, `MAX DIM`…) se ignoran. Las
+**incompatibilidades condicionales** que no se pueden escribir como una lista
+fija de stands (por ejemplo «entrada si PRKG 4 está ocupado» o «con operaciones
+simultáneas en H2, salvo Bell 212 y EC-225») se **omiten**: sus palabras no se
+confunden con stands. Se avisa en el registro y en la revisión de cambios como
+**no legible o descifrable**, con el stand y el texto omitido. La traducción
+inglesa tras `//` no se analiza.
+
 ### Formatos del AIP admitidos (PDF)
 
 El parser (`src/main/parser-aip-pdf.ts`, con `pdfjs-dist`) agrupa los textos por
@@ -183,7 +194,7 @@ Probado con las páginas PDC de LEMD (solo existen en inglés):
 - `https://aip.enaire.es/AIP/contenido_AIP/AD/AD2/LEMD/LE_AD_2_LEMD_PDC_1_en.pdf`
   → 221 stands, 0 avisos.
 - `https://aip.enaire.es/AIP/contenido_AIP/AD/AD2/LEMD/LE_AD_2_LEMD_PDC_2_en.pdf`
-  → 192 stands, 0 avisos.
+  → 192 stands y 2 avisos de incompatibilidades condicionales omitidas (stands 574 y 576).
 
 Las PDC 1 y 2 tienen conjuntos de stands distintos y sin solapes. Para cargar
 LEMD completo, selecciona **los dos PDF a la vez** en **Cargar AIP (archivo)** o
@@ -515,7 +526,8 @@ todos los aeropuertos con stands guardados (del catálogo o importados):
 - Cada aeropuerto queda en uno de estos estados: **Con cambios** (con el
   recuento de campos, altas y bajas), **Sin cambios**, **Sin URL** (no hay URL
   recordada), **Sin datos** (tiene URL pero no stands) o **Error** (fallo de
-  descarga, HTTP, parseo o fichero dañado, con el mensaje).
+  descarga, HTTP, parseo o fichero dañado, con el mensaje). El detalle añade
+  cuántas incompatibilidades condicionales no descifrables se omiten, si las hay.
 - El diálogo muestra un resumen con los cinco recuentos y la lista de
   aeropuertos con su FIR, stands guardados y detalle. Solo los aeropuertos con
   cambios tienen botón **Revisar**: al pulsarlo se selecciona ese aeropuerto y
@@ -546,6 +558,11 @@ se resalta y la casilla llega sin marcar para no pisar la edición.
   solo vienen de GRPlugin nunca se proponen como baja.
 - **Omitidos**: stands eliminados en la app que siguen en el AIP. No se vuelven a
   añadir.
+- **Incompatibilidades no descifrables**: el AIP tiene incompatibilidades
+  condicionales que el parser no puede descifrar. Se omiten y no se importan;
+  el diálogo las lista con el stand y el texto original marcadas como «no
+  legible o descifrable», sin casilla. Solo se importan los stands que sí se
+  pueden leer.
 
 El diálogo muestra una fila por stand; cada cambio indica el valor actual de la
 app y el del AIP nuevo con etiquetas «App» y «AIP» (prevalece el AIP). Permite

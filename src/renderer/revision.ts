@@ -143,12 +143,31 @@ export class DialogoRevision {
       );
     }
 
+    const totalNoDescifrables = revision.noDescifrables.length;
+    if (totalNoDescifrables > 0) {
+      const items = revision.noDescifrables
+        .map(
+          (entrada) =>
+            `<li><strong>${escaparHtml(entrada.designador)}</strong> · no legible o descifrable: «${escaparHtml(entrada.texto)}»</li>`,
+        )
+        .join('');
+      partes.push(`<h3>Incompatibilidades no descifrables (${totalNoDescifrables})</h3>
+        <p class="dialogo__pista">El AIP incluye incompatibilidades condicionales que el parser no puede descifrar. Se omiten y no se importan; solo se importan los stands que sí se pueden leer.</p>
+        <ul class="revision-lista-simple">${items}</ul>`);
+    }
+    const notaNoDescifrables =
+      totalNoDescifrables === 0
+        ? ''
+        : totalNoDescifrables === 1
+          ? ' Además, <strong>1</strong> incompatibilidad condicional no descifrable se omite y no se importa.'
+          : ` Además, <strong>${totalNoDescifrables}</strong> incompatibilidades condicionales no descifrables se omiten y no se importan.`;
+
     this.contenido.innerHTML = `
       <p id="revision-resumen" class="dialogo__texto">
         El AIP de <strong>${escaparHtml(revision.icao)}</strong> tiene ${revision.standsAip} stands; hay
         ${revision.standsActuales} guardados. Se han detectado <strong>${totalCampos}</strong> campos modificados
         en ${revision.modificados.length} stands, <strong>${revision.altas.length}</strong> stands nuevos y
-        <strong>${revision.bajas.length}</strong> que desaparecen del AIP. Todavía no se ha modificado nada.
+        <strong>${revision.bajas.length}</strong> que desaparecen del AIP.${notaNoDescifrables} Todavía no se ha modificado nada.
       </p>
       <div class="revision-barra">
         <button type="button" id="revision-marcar-todo" class="boton boton--secundario">Marcar todo</button>

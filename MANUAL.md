@@ -195,6 +195,13 @@ En ambos casos:
   y los avisos indican el archivo al que pertenecen.
 - Las filas incompletas, con coordenadas inválidas, sin designador o duplicadas
   se avisan y se ignoran sin romper la carga.
+- En las observaciones `INCOMP.` solo se importan los **designadores de stands
+  que se pueden leer**. Las notas de medidas (`MAX SPAN`, `MAX DIM`…) se
+  ignoran. Las **incompatibilidades condicionales** que no se pueden escribir
+  como lista de stands (por ejemplo «entrada si PRKG 4 está ocupado» o «con
+  operaciones simultáneas en H2, salvo Bell 212 y EC-225») se **omiten** y se
+  avisan como **no legibles o descifrables**, con el stand y el texto. El resto
+  de datos del stand sí se importa.
 
 ### Primera carga
 
@@ -220,6 +227,9 @@ nada directamente**:
   salida, incompatibilidades y posición), los **stands nuevos**, los stands que
   **desaparecen del AIP** y los stands **omitidos** (eliminados por ti que
   siguen en el AIP: no se vuelven a añadir).
+- Si el AIP trae **incompatibilidades condicionales no descifrables**, se
+  omiten y el diálogo las muestra como «no legible o descifrable», con el stand
+  y el texto original. Solo se importan los designadores que sí se pueden leer.
 - Se abre el diálogo de revisión. Cada fila muestra el valor actual de la app y
   el valor del AIP nuevo, con etiquetas «App» y «AIP».
 - Si un campo lo habías editado tú, aparece como **conflicto**: la casilla llega
@@ -272,7 +282,9 @@ Detalles importantes:
   colorean por ese campo y la leyenda solo muestra las categorías visibles.
 - **Tipo de mapa**: el selector de la leyenda cambia el mapa base entre
   **OpenStreetMap** (por defecto), **Google Maps** y **Satélite**. La elección
-  se guarda y se recupera al volver a abrir la aplicación.
+  se guarda y se recupera al volver a abrir la aplicación. El filtro oscuro de
+  las teselas solo se aplica con OpenStreetMap; Google Maps y Satélite se ven
+  con sus colores originales.
 - **Selección**: clic normal selecciona uno; `Ctrl/Cmd` + clic añade o quita;
   `Mayús` + clic selecciona el rango. La selección se sincroniza entre lista y
   mapa. **Seleccionar visibles** marca todos los stands filtrados.
@@ -475,7 +487,9 @@ Reglas de exportación:
    recordada, lo compara con lo guardado y **no modifica nada**.
 3. El resultado muestra cada aeropuerto como **Con cambios** (con el recuento de
    campos, altas y bajas), **Sin cambios**, **Sin URL** (carga su AIP desde URL
-   una vez para recordarla), **Sin datos** o **Error**, con el detalle.
+   una vez para recordarla), **Sin datos** o **Error**, con el detalle. Si el
+   AIP tiene incompatibilidades condicionales no descifrables, el detalle indica
+   cuántas se omiten.
 4. En los aeropuertos con cambios, pulsa **Revisar**: se selecciona ese
    aeropuerto y se abre su diálogo de revisión normal para aplicar o descartar
    los cambios.

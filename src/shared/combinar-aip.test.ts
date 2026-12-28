@@ -65,6 +65,27 @@ describe('combinarResultadosAip', () => {
     assert.match(resultado.avisos[0]?.mensaje ?? '', /duplicado "50" en pdc-2\.pdf.*pdc-1\.pdf/i);
   });
 
+  it('une las incompatibilidades no descifrables de todos los documentos', () => {
+    const resultado = combinarResultadosAip([
+      {
+        nombre: 'pdc-1.html',
+        stands: [stand('5', 'R-1', 40.48)],
+        avisos: [],
+        noDescifrables: [{ designador: '5', texto: 'entrada si PRKG 4 está ocupado' }],
+      },
+      {
+        nombre: 'pdc-2.html',
+        stands: [stand('574', 'R-2', 40.49)],
+        avisos: [],
+        noDescifrables: [{ designador: '574', texto: 'y si hay un B762' }],
+      },
+    ]);
+    assert.deepEqual(resultado.noDescifrables, [
+      { designador: '5', texto: 'entrada si PRKG 4 está ocupado' },
+      { designador: '574', texto: 'y si hay un B762' },
+    ]);
+  });
+
   it('no modifica los stands de entrada y no marca los avisos si hay un solo documento', () => {
     const original = stand('7', 'R-1', 40.48);
     const resultado = combinarResultadosAip([

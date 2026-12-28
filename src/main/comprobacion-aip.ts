@@ -67,12 +67,24 @@ export async function comprobarAipTodos(): Promise<ResultadoComprobacionAipTodos
         resultados.push({ ...base, estado: 'error', mensaje, stands: stands.length });
         continue;
       }
-      const revision = calcularRevisionAip(codigo, stands, aip, persistencia.cargarAipOriginal(codigo));
+      const revision = calcularRevisionAip(
+        codigo,
+        stands,
+        aip,
+        persistencia.cargarAipOriginal(codigo),
+        descarga.parseo.noDescifrables,
+      );
+      const cambios = resumirRevisionAip(revision);
+      const notaNoDescifrables =
+        cambios.noDescifrables === 0
+          ? ''
+          : cambios.noDescifrables === 1
+            ? '; 1 incompatibilidad condicional no descifrable omitida'
+            : `; ${cambios.noDescifrables} incompatibilidades condicionales no descifrables omitidas`;
       if (hayCambios(revision)) {
-        const cambios = resumirRevisionAip(revision);
         const mensaje =
           `${cambios.campos} campos en ${cambios.modificados} stands, ` +
-          `${cambios.altas} altas y ${cambios.bajas} bajas`;
+          `${cambios.altas} altas y ${cambios.bajas} bajas${notaNoDescifrables}`;
         persistencia.registrarLogParseo(codigo, [
           `Comprobación de cambios del AIP (sin modificar datos): ${mensaje} (AIP con ${aip.length} stands).`,
         ]);
@@ -85,7 +97,7 @@ export async function comprobarAipTodos(): Promise<ResultadoComprobacionAipTodos
           cambios,
         });
       } else {
-        const mensaje = `Sin cambios respecto a los ${stands.length} stands guardados.`;
+        const mensaje = `Sin cambios respecto a los ${stands.length} stands guardados${notaNoDescifrables}.`;
         persistencia.registrarLogParseo(codigo, [
           `Comprobación de cambios del AIP (sin modificar datos): ${mensaje} (AIP con ${aip.length} stands).`,
         ]);
