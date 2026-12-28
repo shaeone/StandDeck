@@ -1,7 +1,7 @@
 // Diálogo de exportación conjunta: permite marcar FIR completas y/o aeropuertos
 // individuales para generar un único fichero GRpluginStands.txt.
 import type { AeropuertoExportable, CodigoFir } from '../shared/types';
-import { FIRS, nombreFir } from '../shared/aeropuertos';
+import { FIRS } from '../shared/aeropuertos';
 import { escaparHtml } from './util';
 
 function obtenerElemento<T extends HTMLElement>(raiz: ParentNode, selector: string): T {
@@ -72,15 +72,28 @@ export class DialogoExportarVarios {
     this.mostrarError(null);
 
     const grupos: GrupoExportacion[] = [];
+    const firsConocidas = new Set<string>(FIRS.map((fir) => fir.codigo));
     for (const fir of FIRS) {
       const items = this.aeropuertos.filter((aeropuerto) => aeropuerto.fir === fir.codigo);
       if (items.length > 0) {
         grupos.push({ codigo: fir.codigo, nombre: `FIR ${fir.codigo} — ${fir.nombre}`, items });
       }
     }
+    // FIR escritas a mano que no están entre las conocidas.
+    const firsPersonalizadas = [
+      ...new Set(
+        this.aeropuertos
+          .map((aeropuerto) => aeropuerto.fir)
+          .filter((fir): fir is string => fir !== null && !firsConocidas.has(fir)),
+      ),
+    ].sort((a, b) => a.localeCompare(b, 'es'));
+    for (const codigo of firsPersonalizadas) {
+      const items = this.aeropuertos.filter((aeropuerto) => aeropuerto.fir === codigo);
+      grupos.push({ codigo, nombre: `FIR ${codigo}`, items });
+    }
     const sinFir = this.aeropuertos.filter((aeropuerto) => aeropuerto.fir === null);
     if (sinFir.length > 0) {
-      grupos.push({ codigo: null, nombre: 'Sin FIR (aeropuertos importados)', items: sinFir });
+      grupos.push({ codigo: null, nombre: 'Sin FIR (sin asignar)', items: sinFir });
     }
     const conProblema = aeropuertos.filter((aeropuerto) => aeropuerto.problema !== null);
 
@@ -93,7 +106,7 @@ export class DialogoExportarVarios {
             : `<label class="exportar-varios-fir__cabecera">
                 <input type="checkbox" id="exportar-varios-fir-${grupo.codigo}" data-fir="${grupo.codigo}" checked />
                 <span>
-                  <strong>${escaparHtml(nombreFir(grupo.codigo) === grupo.codigo ? grupo.nombre : `FIR ${grupo.codigo} — ${nombreFir(grupo.codigo)}`)}</strong>
+                  <strong>${escaparHtml(grupo.nombre)}</strong>
                   <small>${grupo.items.length} aeropuerto${grupo.items.length === 1 ? '' : 's'} · ${totalStands} stands</small>
                 </span>
               </label>`;

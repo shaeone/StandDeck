@@ -109,8 +109,15 @@ El proceso completo, paso a paso, está en [`COMPILAR_VERSION.md`](COMPILAR_VERS
 De arriba abajo:
 
 - **Cabecera**: nombre de la aplicación con su **versión** (`v0.2.0`), selector
-  de aeropuerto, insignia de sus datos (número de stands guardados, o «Sin
-  datos») y **barra de acciones**.
+  de aeropuerto (solo aparecen los aeropuertos que existen, ordenados por
+  nombre), botones **Añadir aeropuerto…** y **Editar aeropuerto…**, insignia de
+  sus datos (número de stands guardados, o «Sin datos») y **barra de acciones**.
+- **Añadir aeropuerto…**: crea un aeropuerto a mano con su ICAO (4 letras),
+  nombre y FIR opcionales. **Editar aeropuerto…** cambia el nombre visible y el
+  FIR (se escribe a mano; las sugerencias incluyen las FIR conocidas y las que
+  ya usan otros aeropuertos). **Eliminar aeropuerto** borra el aeropuerto del
+  listado y todos sus datos. Un aeropuerto también se crea al cargar su AIP o al
+  importar un GRPlugin que lo incluya.
 - **Barra de acciones**:
   - **Cargar AIP (URL)** y **Cargar AIP (archivo)**: cargan una o varias cartas.
   - **Recargar AIP**: vuelve a cargar las últimas URL usadas en ese aeropuerto.
@@ -142,7 +149,9 @@ De arriba abajo:
 
 ## 4. Flujo de trabajo recomendado
 
-1. Elige el aeropuerto en el selector.
+1. Elige el aeropuerto en el selector. Si aún no existe, pulsa **Añadir
+   aeropuerto…** o escribe su ICAO en el diálogo de **Cargar AIP**: al cargarlo
+   se crea el aeropuerto.
 2. Carga su AIP (URL o archivo). En la primera carga se crean los stands.
 3. Importa `GRpluginStands.txt` si ya tienes datos de GRPlugin para ese
    aeropuerto y elige la estrategia de fusión.
@@ -162,17 +171,21 @@ De arriba abajo:
 ### Desde URL
 
 1. Pulsa **Cargar AIP (URL)**.
-2. Pega una o varias URL (una por línea). Solo se admiten `http://` y
+2. Escribe el ICAO del aeropuerto destino (viene relleno con el aeropuerto
+   seleccionado; si no existe, se crea al cargar el AIP).
+3. Pega una o varias URL (una por línea). Solo se admiten `http://` y
    `https://`.
-3. Si ya hay URL recordadas para el aeropuerto, el diálogo se abre con ellas.
-4. Pulsa **Cargar**. Cada descarga tiene un máximo de 30 s y 25 MB.
+4. Si ya hay URL recordadas para el aeropuerto, el diálogo se abre con ellas.
+5. Pulsa **Cargar**. Cada descarga tiene un máximo de 30 s y 25 MB.
 
 ### Desde archivo
 
 1. Pulsa **Cargar AIP (archivo)**.
-2. Selecciona uno o varios archivos HTML o PDF. El tipo se reconoce por el
+2. Escribe el ICAO del aeropuerto destino (si no existe, se crea al cargar el
+   AIP) y pulsa **Elegir archivos…**.
+3. Selecciona uno o varios archivos HTML o PDF. El tipo se reconoce por el
    contenido, no por la extensión.
-3. Se pueden seleccionar a la vez, por ejemplo, las dos cartas PDC de LEMD.
+4. Se pueden seleccionar a la vez, por ejemplo, las dos cartas PDC de LEMD.
 
 En ambos casos:
 
@@ -257,6 +270,9 @@ Detalles importantes:
 - **Mapa temático**: el selector de la leyenda permite «Según filtro activo» o
   un tema explícito (salida, Schengen, prioridad, WTC, USE). Los marcadores se
   colorean por ese campo y la leyenda solo muestra las categorías visibles.
+- **Tipo de mapa**: el selector de la leyenda cambia el mapa base entre
+  **OpenStreetMap** (por defecto), **Google Maps** y **Satélite**. La elección
+  se guarda y se recupera al volver a abrir la aplicación.
 - **Selección**: clic normal selecciona uno; `Ctrl/Cmd` + clic añade o quita;
   `Mayús` + clic selecciona el rango. La selección se sincroniza entre lista y
   mapa. **Seleccionar visibles** marca todos los stands filtrados.

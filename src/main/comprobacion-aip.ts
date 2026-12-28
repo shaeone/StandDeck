@@ -7,8 +7,8 @@ import type {
   ResultadoComprobacionAipTodos,
   Stand,
 } from '../shared/types';
-import { AEROPUERTOS, buscarAeropuerto } from '../shared/aeropuertos';
 import { calcularRevisionAip, hayCambios, resumirRevisionAip } from '../shared/diff-aip';
+import { listarAeropuertos } from './aeropuertos';
 import { descargarYParsearUrlsAip } from './carga-aip';
 import * as persistencia from './persistencia';
 
@@ -17,20 +17,11 @@ function mensajeDeError(error: unknown): string {
 }
 
 export async function comprobarAipTodos(): Promise<ResultadoComprobacionAipTodos> {
-  const enCatalogo = AEROPUERTOS.map((aeropuerto) => aeropuerto.icao);
-  const extras = persistencia
-    .listarIcaosConDatos()
-    .filter((icao) => !enCatalogo.includes(icao))
-    .sort();
   const resultados: ResultadoComprobacionAip[] = [];
 
-  for (const codigo of [...enCatalogo, ...extras]) {
-    const aeropuerto = buscarAeropuerto(codigo);
-    const base = {
-      icao: codigo,
-      nombre: aeropuerto?.nombre ?? 'Aeropuerto importado',
-      fir: aeropuerto?.fir ?? null,
-    };
+  for (const aeropuerto of listarAeropuertos()) {
+    const codigo = aeropuerto.icao;
+    const base = { icao: codigo, nombre: aeropuerto.nombre, fir: aeropuerto.fir };
 
     let stands: Stand[] | null;
     try {

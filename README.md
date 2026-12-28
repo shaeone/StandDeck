@@ -23,7 +23,7 @@ funcionamiento y los detalles técnicos.
 ## Requisitos
 
 - Node.js 22 o superior y npm.
-- Conexión a internet para descargar las teselas de OpenStreetMap y el AIP. El modo oscuro del mapa se aplica con un filtro CSS sobre las teselas, sin API ni claves.
+- Conexión a internet para descargar las teselas del mapa (OpenStreetMap, Google Maps o Satélite) y el AIP. El modo oscuro del mapa se aplica con un filtro CSS sobre las teselas, sin API ni claves.
 
 ## Puesta en marcha
 
@@ -118,11 +118,21 @@ npm run dist:linux # AppImage y deb de Linux (x64; requiere Linux)
   versión disponible», «Actualizada», «Sin conexión», «Actualizando…»…) y el
   botón **Actualizar base de aeronaves** para forzar la descarga y el parseo en
   cualquier momento.
-- **Mapa oscuro con menos contraste**: las teselas de OpenStreetMap se invierten
-  y desaturan con un filtro CSS más suave (`contrast(0.7)`, `brightness(0.86)`).
+- **Mapa oscuro con menos contraste**: las teselas se invierten y desaturan con
+  un filtro CSS más suave (`contrast(0.7)`, `brightness(0.86)`).
+- **Tipo de mapa**: selector en la leyenda para cambiar entre **OpenStreetMap**
+  (por defecto), **Google Maps** y **Satélite**. La elección se guarda y se
+  recupera al volver a abrir la aplicación.
 - **Abrir carpeta de datos** y panel de registro colapsable.
-- Selector ampliado con 31 aeropuertos. Si un fichero GRPlugin trae un ICAO que
-  no está en el catálogo, se añade al selector.
+- **Listado de aeropuertos**: el selector solo muestra los aeropuertos que
+  existen (añadidos a mano, con datos guardados o creados al cargar un AIP o
+  importar un GRPlugin) y se ordena por nombre. **Añadir aeropuerto…** crea uno
+  a mano con su ICAO, nombre y FIR opcionales; **Editar aeropuerto…** cambia el
+  nombre visible y la FIR (escrita a mano, con sugerencias de las FIR
+  conocidas y de las que ya existen); **Eliminar aeropuerto** lo borra del
+  listado y borra todos sus datos. Los datos personalizados se guardan en
+  `data/aeropuertos.json`. Si no hay nombre se muestra «Aeropuerto importado»
+  hasta que se edita a mano.
 
 ### Carga de AIP y coherencia
 
@@ -467,8 +477,8 @@ El botón **Exportar varios…** abre un diálogo para generar **un único fiche
 GRPlugin** con varios aeropuertos:
 
 - **Selección**: una casilla por FIR (`LECB` Barcelona, `LECM` Madrid, `GCCC`
-  Canarias) y una casilla por aeropuerto con datos guardados (los 31 del
-  catálogo más aeropuertos importados). Marcar una FIR selecciona sus
+  Canarias y cualquier otra FIR escrita a mano que use algún aeropuerto) y una
+  casilla por aeropuerto existente con datos guardados. Marcar una FIR selecciona sus
   aeropuertos con datos; desmarcar un aeropuerto dentro de una FIR deja esa FIR
   parcial (la casilla de la FIR queda sin marcar y el resumen cuenta los
   aeropuertos reales). Los aeropuertos sin datos aparecen deshabilitados. El
@@ -719,6 +729,7 @@ standdeck/
     aircraft-db.version.json versión local: fecha "Last updated", URL, ETag y Last-Modified
     aircraft-db.postponed.json  versión que el usuario pospuso (no volver a avisar)
     configuracion.json       configuración global: carpeta de exportación elegida
+    aeropuertos.json         nombre, FIR y alta manual de los aeropuertos ({ICAO}: {{ nombre?, fir?, anadido? }})
     {ICAO}/
       stands.json            estado actual (editado)
       aip-original.json      último parseo AIP (solo lectura)

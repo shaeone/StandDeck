@@ -7,6 +7,7 @@ import type {
   Aeropuerto,
   AvisoParseo,
   Configuracion,
+  DatosAeropuerto,
   EntradaHistorial,
   EstrategiaFusion,
   MovimientoHistorial,
@@ -49,11 +50,22 @@ import {
   CAMPOS_EDICION_MASIVA,
   type CambiosMasivos,
 } from '../shared/edicion-masiva';
-import { MapaStands, type CambiosGeometria } from './map';
+import {
+  ETIQUETA_TIPO_MAPA,
+  MapaStands,
+  type CambiosGeometria,
+  type TipoMapa,
+} from './map';
 import { ListaStands, esCampoOrden, type CampoOrden, type Orden } from './list';
 import { Registro } from './log';
 import { Toasts } from './toast';
-import { DialogoConfirmacion, DialogoGrPlugin, DialogoUrl } from './modales';
+import {
+  DialogoAeropuerto,
+  DialogoAipArchivo,
+  DialogoConfirmacion,
+  DialogoGrPlugin,
+  DialogoUrl,
+} from './modales';
 import { DialogoRevision } from './revision';
 import { DialogoExportarVarios } from './exportar-varios';
 import { DialogoComprobacionAip } from './comprobacion-aip';
@@ -74,6 +86,7 @@ const ANCHO_PANEL_MIN = 340;
 const ANCHO_MAPA_MIN = 320;
 const ANCHO_DIVISOR_PANELES = 6;
 const CLAVE_ANCHO_PANEL = 'standdeck.panel-lista-ancho';
+const CLAVE_TIPO_MAPA = 'standdeck.tipo-mapa';
 
 const ETIQUETA_ESTRATEGIA: Record<EstrategiaFusion, string> = {
   fusionar: 'fusionar',
@@ -182,6 +195,8 @@ class Aplicacion {
   private readonly registro: Registro;
   private readonly toasts: Toasts;
   private readonly dialogoUrl: DialogoUrl;
+  private readonly dialogoAipArchivo: DialogoAipArchivo;
+  private readonly dialogoAeropuerto: DialogoAeropuerto;
   private readonly dialogoGrPlugin: DialogoGrPlugin;
   private readonly dialogoConfirmacion: DialogoConfirmacion;
   private readonly dialogoRevision: DialogoRevision;
@@ -195,6 +210,8 @@ class Aplicacion {
   private readonly popupAircraftDb: PopupActualizacionAircraftDb;
   private readonly barraAeronaves: BarraAeronaves;
   private readonly selectorAeropuerto: HTMLSelectElement;
+  private readonly botonAnadirAeropuerto: HTMLButtonElement;
+  private readonly botonEditarNombreAeropuerto: HTMLButtonElement;
   private readonly insignia: HTMLElement;
   private readonly filtroRampa: HTMLSelectElement;
   private readonly filtroMaxAcft: HTMLSelectElement;
@@ -231,6 +248,7 @@ class Aplicacion {
   private readonly buscadorDesignador: HTMLInputElement;
   private readonly listaDesignadores: HTMLDataListElement;
   private readonly selectorTemaMapa: HTMLSelectElement;
+  private readonly selectorTipoMapa: HTMLSelectElement;
   private readonly leyendaTitulo: HTMLElement;
   private readonly leyendaItems: HTMLElement;
   private readonly geometriaControles: HTMLElement;
@@ -245,6 +263,7 @@ class Aplicacion {
   private readonly mapa: MapaStands;
   private readonly lista: ListaStands;
   private anchoPanelLista = ANCHO_PANEL_DEFECTO;
+  private tipoMapa: TipoMapa = 'osm';
   private arrastrandoDivisor = false;
   private ultimaListaVisible: Stand[] = [];
   private ultimoIdBuscado: string | null = null;
@@ -278,6 +297,12 @@ class Aplicacion {
     );
     this.toasts = new Toasts(obtenerElemento('#toasts'));
     this.dialogoUrl = new DialogoUrl(obtenerElemento<HTMLDialogElement>('#dialogo-url'));
+    this.dialogoAipArchivo = new DialogoAipArchivo(
+      obtenerElemento<HTMLDialogElement>('#dialogo-aip-archivo'),
+    );
+    this.dialogoAeropuerto = new DialogoAeropuerto(
+      obtenerElemento<HTMLDialogElement>('#dialogo-aeropuerto'),
+    );
     this.dialogoGrPlugin = new DialogoGrPlugin(obtenerElemento<HTMLDialogElement>('#dialogo-grplugin'));
     this.dialogoConfirmacion = new DialogoConfirmacion(obtenerElemento<HTMLDialogElement>('#dialogo-confirmar'));
     this.dialogoRevision = new DialogoRevision(obtenerElemento<HTMLDialogElement>('#dialogo-revision'));
@@ -315,6 +340,8 @@ class Aplicacion {
     );
 
     this.selectorAeropuerto = obtenerElemento<HTMLSelectElement>('#selector-aeropuerto');
+    this.botonAnadirAeropuerto = obtenerElemento<HTMLButtonElement>('#boton-anadir-aeropuerto');
+    this.botonEditarNombreAeropuerto = obtenerElemento<HTMLButtonElement>('#boton-editar-nombre-aeropuerto');
     this.insignia = obtenerElemento('#insignia-estado');
     this.filtroRampa = obtenerElemento<HTMLSelectElement>('#filtro-rampa');
     this.filtroMaxAcft = obtenerElemento<HTMLSelectElement>('#filtro-maxacft');
@@ -355,6 +382,7 @@ class Aplicacion {
     this.buscadorDesignador = obtenerElemento<HTMLInputElement>('#buscador-designador');
     this.listaDesignadores = obtenerElemento<HTMLDataListElement>('#lista-designadores');
     this.selectorTemaMapa = obtenerElemento<HTMLSelectElement>('#selector-tema-mapa');
+    this.selectorTipoMapa = obtenerElemento<HTMLSelectElement>('#selector-tipo-mapa');
     this.leyendaTitulo = obtenerElemento('#leyenda-titulo');
     this.leyendaItems = obtenerElemento('#leyenda-items');
     this.geometriaControles = obtenerElemento('#geometria-controles');
@@ -391,10 +419,13 @@ class Aplicacion {
       onEditarGeometria: (id) => this.editarGeometriaDesdeMapa(id),
     });
 
+    this.tipoMapa = this.leerTipoMapaGuardado();
+    this.mapa.setTipoMapa(this.tipoMapa);
     this.inicializarDivisorPaneles();
     this.conectarEventos();
     this.rellenarFiltrosFijos();
     this.rellenarSelectorTemaMapa();
+    this.rellenarSelectorTipoMapa();
     this.actualizarInsignia();
     this.actualizarBotonModoMasivo();
     this.actualizarBotonesEstado();
@@ -433,7 +464,14 @@ class Aplicacion {
     try {
       const aeropuertos = await window.standdeck.obtenerAeropuertos();
       this.rellenarSelectorAeropuertos(aeropuertos);
-      await this.cargarAeropuerto(this.selectorAeropuerto.value);
+      if (this.selectorAeropuerto.value !== '') {
+        await this.cargarAeropuerto(this.selectorAeropuerto.value);
+      } else {
+        this.aplicarStands('', []);
+        this.registro.info(
+          'No hay aeropuertos guardados. Añade uno con «Añadir aeropuerto…», carga un AIP o importa un GRPlugin.',
+        );
+      }
     } catch (error) {
       const mensaje = mensajeDeError(error);
       this.registro.error(`No se pudo iniciar la aplicación: ${mensaje}`);
@@ -450,7 +488,9 @@ class Aplicacion {
   }
 
   private habilitarControles(habilitado: boolean): void {
-    this.selectorAeropuerto.disabled = !habilitado;
+    this.selectorAeropuerto.disabled = !habilitado || this.selectorAeropuerto.options.length <= 1;
+    this.botonAnadirAeropuerto.disabled = !habilitado;
+    this.botonEditarNombreAeropuerto.disabled = !habilitado || this.estado.aeropuerto === '';
     this.botonCargarUrl.disabled = !habilitado;
     this.botonCargarArchivo.disabled = !habilitado;
     this.botonImportar.disabled = !habilitado;
@@ -460,7 +500,7 @@ class Aplicacion {
     this.botonAbrirCarpeta.disabled = !habilitado;
     this.botonCambiarCarpetaExportacion.disabled = !habilitado;
     this.botonResetear.disabled = !habilitado || !this.estado.hayDatos;
-    this.botonEliminarAeropuerto.disabled = !habilitado || !this.estado.hayDatos;
+    this.botonEliminarAeropuerto.disabled = !habilitado || this.estado.aeropuerto === '';
     this.botonModoMasivo.disabled = !habilitado || !this.estado.hayDatos;
     this.actualizarBotonesEstado(habilitado);
   }
@@ -471,6 +511,12 @@ class Aplicacion {
     });
     // La rueda del ratón no debe cambiar de aeropuerto por accidente: cada cambio recarga.
     this.selectorAeropuerto.addEventListener('wheel', (evento) => evento.preventDefault(), { passive: false });
+    this.botonAnadirAeropuerto.addEventListener('click', () => {
+      void this.abrirAnadirAeropuerto();
+    });
+    this.botonEditarNombreAeropuerto.addEventListener('click', () => {
+      void this.abrirEditarAeropuerto();
+    });
     this.filtroRampa.addEventListener('change', () => {
       this.actualizarFiltros({ rampa: this.filtroRampa.value });
     });
@@ -520,6 +566,14 @@ class Aplicacion {
       this.estado.temaMapa = seleccion;
       this.renderizar();
     });
+    this.selectorTipoMapa.addEventListener('change', () => {
+      const valor = this.selectorTipoMapa.value;
+      const tipo: TipoMapa = valor in ETIQUETA_TIPO_MAPA ? (valor as TipoMapa) : 'osm';
+      this.tipoMapa = tipo;
+      this.mapa.setTipoMapa(tipo);
+      this.guardarTipoMapa();
+    });
+    window.addEventListener('beforeunload', () => this.guardarTipoMapa());
     this.buscadorDesignador.addEventListener('input', () => this.buscarDesignador());
     this.buscadorDesignador.addEventListener('keydown', (evento) => {
       if (evento.key === 'Enter') {
@@ -534,9 +588,8 @@ class Aplicacion {
       if (this.estado.cargando) return;
       this.dialogoUrl.abrir(
         this.estado.aeropuerto,
-        (urls) => {
-          const icao = this.estado.aeropuerto;
-          void this.cargarAip(() => window.standdeck.cargarAipUrl(icao, urls));
+        (icao, urls) => {
+          void this.cargarAip(icao, () => window.standdeck.cargarAipUrl(icao, urls));
         },
         this.estado.urlsAip,
       );
@@ -545,11 +598,13 @@ class Aplicacion {
       if (this.estado.cargando || this.estado.urlsAip.length === 0) return;
       const icao = this.estado.aeropuerto;
       const urls = [...this.estado.urlsAip];
-      void this.cargarAip(() => window.standdeck.cargarAipUrl(icao, urls));
+      void this.cargarAip(icao, () => window.standdeck.cargarAipUrl(icao, urls));
     });
     this.botonCargarArchivo.addEventListener('click', () => {
-      const icao = this.estado.aeropuerto;
-      void this.cargarAip(() => window.standdeck.cargarAipArchivo(icao));
+      if (this.estado.cargando) return;
+      this.dialogoAipArchivo.abrir(this.estado.aeropuerto, (icao) => {
+        void this.cargarAip(icao, () => window.standdeck.cargarAipArchivo(icao));
+      });
     });
     this.botonSalud.addEventListener('click', () => this.abrirSalud());
     this.botonRestaurarOriginales.addEventListener('click', () => this.abrirRestaurarOriginales());
@@ -731,6 +786,10 @@ class Aplicacion {
   }
 
   private rellenarSelectorAeropuertos(aeropuertos: readonly Aeropuerto[]): void {
+    if (aeropuertos.length === 0) {
+      rellenarSelect(this.selectorAeropuerto, [{ valor: '', texto: 'Sin aeropuertos' }]);
+      return;
+    }
     rellenarSelect(
       this.selectorAeropuerto,
       aeropuertos.map((aeropuerto) => ({
@@ -738,26 +797,106 @@ class Aplicacion {
         texto: `${aeropuerto.icao} — ${aeropuerto.nombre}`,
       })),
     );
-    if (aeropuertos.length === 0) {
-      throw new Error('No hay aeropuertos disponibles en el catálogo');
+  }
+
+  private firsDeAeropuertos(aeropuertos: readonly Aeropuerto[]): string[] {
+    return [
+      ...new Set(
+        aeropuertos
+          .map((aeropuerto) => aeropuerto.fir)
+          .filter((fir): fir is string => fir !== null && fir !== ''),
+      ),
+    ];
+  }
+
+  // Abre el diálogo para añadir un aeropuerto a mano.
+  private async abrirAnadirAeropuerto(): Promise<void> {
+    if (this.estado.cargando) return;
+    this.marcarCargando(true);
+    try {
+      const aeropuertos = await window.standdeck.obtenerAeropuertos();
+      this.dialogoAeropuerto.abrirCrear(
+        aeropuertos.map((aeropuerto) => aeropuerto.icao),
+        this.firsDeAeropuertos(aeropuertos),
+        (icao, datos) => {
+          void this.crearAeropuerto(icao, datos);
+        },
+      );
+    } catch (error) {
+      const mensaje = mensajeDeError(error);
+      this.registro.error(`No se pudo abrir el alta de aeropuerto: ${mensaje}`);
+      this.toasts.mostrar(`No se pudo abrir el alta de aeropuerto: ${mensaje}`, 'error', 7000);
+    } finally {
+      this.marcarCargando(false);
     }
   }
 
-  // Añade al selector un aeropuerto que no está en el catálogo (p. ej. venido de un GRPlugin).
-  private asegurarOpcionAeropuerto(icao: string): void {
-    if ([...this.selectorAeropuerto.options].some((opcion) => opcion.value === icao)) return;
-    const seleccionado = this.selectorAeropuerto.value;
-    const opciones = [...this.selectorAeropuerto.options].map((opcion) => ({
-      valor: opcion.value,
-      texto: opcion.textContent ?? opcion.value,
-    }));
-    const aeropuerto = buscarAeropuerto(icao);
-    opciones.push({
-      valor: icao,
-      texto: aeropuerto ? `${icao} — ${aeropuerto.nombre}` : `${icao} — Aeropuerto importado`,
-    });
-    rellenarSelect(this.selectorAeropuerto, opciones);
-    this.selectorAeropuerto.value = seleccionado;
+  private async crearAeropuerto(icao: string, datos: DatosAeropuerto): Promise<void> {
+    if (this.estado.cargando) return;
+    this.marcarCargando(true);
+    try {
+      const aeropuertos = await window.standdeck.crearAeropuerto(icao, datos);
+      this.rellenarSelectorAeropuertos(aeropuertos);
+      this.selectorAeropuerto.value = icao;
+      this.registro.info(`Aeropuerto ${icao} añadido.`);
+      this.toasts.mostrar(`Aeropuerto ${icao} añadido`, 'exito');
+      this.marcarCargando(false);
+      await this.cargarAeropuerto(icao);
+    } catch (error) {
+      const mensaje = mensajeDeError(error);
+      this.registro.error(`No se pudo añadir el aeropuerto ${icao}: ${mensaje}`);
+      this.toasts.mostrar(`No se pudo añadir el aeropuerto: ${mensaje}`, 'error', 7000);
+    } finally {
+      this.marcarCargando(false);
+    }
+  }
+
+  // Abre el diálogo para cambiar el nombre o el FIR del aeropuerto actual.
+  private async abrirEditarAeropuerto(): Promise<void> {
+    if (this.estado.cargando) return;
+    const icao = this.estado.aeropuerto;
+    if (icao === '') return;
+    this.marcarCargando(true);
+    try {
+      const aeropuertos = await window.standdeck.obtenerAeropuertos();
+      const actual = aeropuertos.find((aeropuerto) => aeropuerto.icao === icao);
+      this.dialogoAeropuerto.abrirEditar(
+        icao,
+        { nombre: actual?.nombre ?? '', fir: actual?.fir ?? '' },
+        this.firsDeAeropuertos(aeropuertos),
+        (codigo, datos) => {
+          void this.guardarEdicionAeropuerto(codigo, datos);
+        },
+      );
+    } catch (error) {
+      const mensaje = mensajeDeError(error);
+      this.registro.error(`No se pudo abrir la edición del aeropuerto: ${mensaje}`);
+      this.toasts.mostrar(`No se pudo abrir la edición del aeropuerto: ${mensaje}`, 'error', 7000);
+    } finally {
+      this.marcarCargando(false);
+    }
+  }
+
+  private async guardarEdicionAeropuerto(icao: string, datos: DatosAeropuerto): Promise<void> {
+    if (this.estado.cargando) return;
+    this.marcarCargando(true);
+    try {
+      const aeropuertos = await window.standdeck.editarAeropuerto(icao, datos);
+      const seleccionado = this.estado.aeropuerto !== '' ? this.estado.aeropuerto : icao;
+      this.rellenarSelectorAeropuertos(aeropuertos);
+      this.selectorAeropuerto.value = seleccionado;
+      const actualizado = aeropuertos.find((aeropuerto) => aeropuerto.icao === icao);
+      const nombre = actualizado?.nombre ?? '';
+      const fir = actualizado?.fir ?? 'sin FIR';
+      this.registro.info(`Aeropuerto ${icao} actualizado: ${nombre} · FIR ${fir}.`);
+      this.toasts.mostrar(`Aeropuerto ${icao} actualizado`, 'exito');
+    } catch (error) {
+      const mensaje = mensajeDeError(error);
+      this.registro.error(`No se pudo actualizar el aeropuerto ${icao}: ${mensaje}`);
+      this.toasts.mostrar(`No se pudo actualizar el aeropuerto: ${mensaje}`, 'error', 7000);
+    } finally {
+      this.marcarCargando(false);
+    }
   }
 
   private rellenarSelectorTemaMapa(): void {
@@ -769,6 +908,36 @@ class Aplicacion {
       })),
     );
     this.selectorTemaMapa.value = this.estado.temaMapa;
+  }
+
+  private rellenarSelectorTipoMapa(): void {
+    rellenarSelect(
+      this.selectorTipoMapa,
+      (Object.keys(ETIQUETA_TIPO_MAPA) as TipoMapa[]).map((valor) => ({
+        valor,
+        texto: ETIQUETA_TIPO_MAPA[valor],
+      })),
+    );
+    this.selectorTipoMapa.value = this.tipoMapa;
+  }
+
+  // El tipo de mapa se recuerda entre sesiones; sin valor guardado, OpenStreetMap.
+  private leerTipoMapaGuardado(): TipoMapa {
+    try {
+      const valor = window.localStorage.getItem(CLAVE_TIPO_MAPA);
+      if (valor !== null && valor in ETIQUETA_TIPO_MAPA) return valor as TipoMapa;
+    } catch {
+      // Sin almacenamiento local: OpenStreetMap por defecto.
+    }
+    return 'osm';
+  }
+
+  private guardarTipoMapa(): void {
+    try {
+      window.localStorage.setItem(CLAVE_TIPO_MAPA, this.tipoMapa);
+    } catch {
+      // Sin almacenamiento local: el tipo de mapa solo dura esta sesión.
+    }
   }
 
   private rellenarFiltrosFijos(): void {
@@ -835,6 +1004,10 @@ class Aplicacion {
 
   private async cargarAeropuerto(icao: string): Promise<void> {
     if (this.estado.cargando) return;
+    if (icao === '') {
+      this.aplicarStands('', []);
+      return;
+    }
 
     this.marcarCargando(true);
     this.registro.info(`Cargando stands guardados de ${icao}...`);
@@ -913,9 +1086,11 @@ class Aplicacion {
 
   // --- Carga de AIP ---------------------------------------------------------
 
-  private async cargarAip(operacion: () => Promise<ResultadoCargaAip | null>): Promise<void> {
+  private async cargarAip(
+    icao: string,
+    operacion: () => Promise<ResultadoCargaAip | null>,
+  ): Promise<void> {
     if (this.estado.cargando) return;
-    const icao = this.estado.aeropuerto;
     this.marcarCargando(true);
     this.registro.limpiar();
     this.registro.info(`Cargando AIP de ${icao}...`);
@@ -926,8 +1101,21 @@ class Aplicacion {
         this.registro.info('Carga cancelada.');
         return;
       }
-      this.mostrarResultadoAip(resultado);
-      if (this.estado.aeropuerto === icao) await this.refrescarDatosAeropuerto(icao);
+      // La carga crea el aeropuerto si no existía: refresca el selector.
+      const aeropuertos = await window.standdeck.obtenerAeropuertos();
+      this.rellenarSelectorAeropuertos(aeropuertos);
+      const existe = aeropuertos.some((aeropuerto) => aeropuerto.icao === resultado.icao);
+      if (existe) this.selectorAeropuerto.value = resultado.icao;
+      if (existe && this.estado.aeropuerto !== resultado.icao) {
+        // El AIP se cargó para otro aeropuerto: cámbialo antes de mostrar el resultado.
+        this.marcarCargando(false);
+        await this.cargarAeropuerto(resultado.icao);
+        this.marcarCargando(true);
+      }
+      this.mostrarResultadoAip(resultado, existe);
+      if (this.estado.aeropuerto === resultado.icao) {
+        await this.refrescarDatosAeropuerto(resultado.icao);
+      }
     } catch (error) {
       const mensaje = mensajeDeError(error);
       this.registro.error(`No se pudo cargar el AIP de ${icao}: ${mensaje}`);
@@ -937,7 +1125,7 @@ class Aplicacion {
     }
   }
 
-  private mostrarResultadoAip(resultado: ResultadoCargaAip): void {
+  private mostrarResultadoAip(resultado: ResultadoCargaAip, aplicarCarga = true): void {
     const { icao, estado, mensaje, resumen } = resultado;
     const lineaResumen = `${resumen.stands} stands parseados, ${resumen.avisos} warnings, ${resumen.errores} errores`;
 
@@ -969,7 +1157,7 @@ class Aplicacion {
       } else {
         this.toasts.mostrar(`AIP de ${icao} cargado: ${resultado.stands.length} stands`, 'exito');
       }
-      this.aplicarStands(icao, resultado.stands);
+      if (aplicarCarga) this.aplicarStands(icao, resultado.stands);
       return;
     }
     if (estado === 'sin-cambios') {
@@ -1120,7 +1308,15 @@ class Aplicacion {
         this.registro.info(
           `${fila.icao}: ${fila.nuevos} nuevos, ${fila.actualizados} actualizados, ${fila.ignorados} ignorados${extra}.`,
         );
-        this.asegurarOpcionAeropuerto(fila.icao);
+      }
+      // Refresca el selector con los aeropuertos importados y sus nombres.
+      const aeropuertos = await window.standdeck.obtenerAeropuertos();
+      this.rellenarSelectorAeropuertos(aeropuertos);
+      if (
+        this.estado.aeropuerto !== '' &&
+        aeropuertos.some((aeropuerto) => aeropuerto.icao === this.estado.aeropuerto)
+      ) {
+        this.selectorAeropuerto.value = this.estado.aeropuerto;
       }
       const extraTotal = eliminados > 0 ? `, ${eliminados} eliminados` : '';
       const avisosMedidas = resultado.avisos.length;
@@ -1207,14 +1403,17 @@ class Aplicacion {
   }
 
   private eliminarAeropuerto(): void {
-    if (this.estado.cargando || !this.estado.hayDatos) return;
+    if (this.estado.cargando || this.estado.aeropuerto === '') return;
     const { aeropuerto, stands } = this.estado;
+    const datosStands =
+      stands.length > 0
+        ? `Se borrarán los ${stands.length} stands de ${aeropuerto} y todos sus datos guardados `
+        : `Se borrará ${aeropuerto} del listado y todos sus datos guardados `;
     this.dialogoConfirmacion.abrir({
       titulo: `Eliminar aeropuerto ${aeropuerto}`,
       mensaje:
-        `Se borrarán los ${stands.length} stands de ${aeropuerto} y todos sus datos guardados ` +
-        '(stands.json, aip-original.json, grplugin-original.json y caché del AIP). ' +
-        'Las exportaciones guardadas en la carpeta elegida no se borran. ' +
+        `${datosStands}(stands.json, aip-original.json, grplugin-original.json, caché del AIP, ` +
+        'nombre y FIR). Las exportaciones guardadas en la carpeta elegida no se borran. ' +
         'El registro de actividad se conserva. Esta acción no se puede deshacer.',
       textoConfirmar: 'Eliminar aeropuerto',
       destructivo: true,
@@ -1229,13 +1428,19 @@ class Aplicacion {
     const { aeropuerto, stands } = this.estado;
     this.marcarCargando(true);
     try {
-      await window.standdeck.eliminarAeropuerto(aeropuerto);
-      this.aplicarCambioEnStands([]);
-      await this.refrescarDatosAeropuerto(aeropuerto);
+      const aeropuertos = await window.standdeck.eliminarAeropuerto(aeropuerto);
+      this.rellenarSelectorAeropuertos(aeropuertos);
       this.registro.info(
         `Aeropuerto ${aeropuerto} eliminado: se han borrado ${stands.length} stands y todos sus datos guardados.`,
       );
       this.toasts.mostrar(`Aeropuerto ${aeropuerto} eliminado`, 'exito');
+      const siguiente = this.selectorAeropuerto.value;
+      this.marcarCargando(false);
+      if (siguiente !== '') {
+        await this.cargarAeropuerto(siguiente);
+      } else {
+        this.aplicarStands('', []);
+      }
     } catch (error) {
       const mensaje = mensajeDeError(error);
       this.registro.error(`No se pudo eliminar el aeropuerto ${aeropuerto}: ${mensaje}`);
@@ -1701,7 +1906,7 @@ class Aplicacion {
       return;
     }
     const urls = [...this.estado.urlsAip];
-    await this.cargarAip(() => window.standdeck.cargarAipUrl(icao, urls));
+    await this.cargarAip(icao, () => window.standdeck.cargarAipUrl(icao, urls));
   }
 
   // --- Reset del aeropuerto -------------------------------------------------

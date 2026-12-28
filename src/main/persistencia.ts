@@ -83,6 +83,148 @@ function normalizarCarpetaConfiguracion(valor: unknown): string | null {
   return ruta === '' ? null : ruta;
 }
 
+// --- Registro de aeropuertos ------------------------------------------------
+// Nombre, FIR y marca de aeropuerto añadido a mano de cada aeropuerto. Se
+// guardan en data/aeropuertos.json como { ICAO: { nombre?, fir?, anadido? } }.
+
+const MAX_NOMBRE_AEROPUERTO = 80;
+const PATRON_FIR = /^[A-Z0-9]{2,8}$/;
+
+export interface RegistroAeropuertoDatos {
+  nombre?: string;
+  fir?: string;
+  anadido?: boolean;
+}
+
+function rutaRegistroAeropuertos(): string {
+  return path.join(rutaRaizDatos(), 'data', 'aeropuertos.json');
+}
+
+function normalizarNombreAeropuerto(valor: string): string {
+  return valor
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizarFir(valor: string): string {
+  return valor.trim().toUpperCase().replace(/\s+/g, '');
+}
+
+// Registro guardado. Tolera claves y valores dañados. También lee los nombres
+// del formato anterior (data/nombres-aeropuertos.json).
+export function cargarRegistroAeropuertos(): Record<string, RegistroAeropuertoDatos> {
+  const registro: Record<string, RegistroAeropuertoDatos> = {};
+  const datos = leerJson(rutaRegistroAeropuertos(), 'aeropuertos.json');
+  if (typeof datos === 'object' && datos !== null && !Array.isArray(datos)) {
+    for (const [icao, valor] of Object.entries(datos as Record<string, unknown>)) {
+      const codigo = icao.trim().toUpperCase();
+      if (!PATRON_ICAO.test(codigo)) continue;
+      if (typeof valor !== 'object' || valor === null || Array.isArray(valor)) continue;
+      const crudo = valor as Record<string, unknown>;
+      const entrada: RegistroAeropuertoDatos = {};
+      if (typeof crudo['nombre'] === 'string') {
+        const nombre = normalizarNombreAeropuerto(crudo['nombre']);
+        if (nombre !== '' && nombre.length <= MAX_NOMBRE_AEROPUERTO) entrada.nombre = nombre;
+      }
+      if (typeof crudo['fir'] === 'string') {
+        const fir = normalizarFir(crudo['fir']);
+        if (PATRON_FIR.test(fir)) entrada.fir = fir;
+      }
+      if (crudo['anadido'] === true) entrada.anadido = true;
+      if (entrada.nombre !== undefined || entrada.fir !== undefined || entrada.anadido === true) {
+        registro[codigo] = entrada;
+      }
+    }
+  }
+  const antiguos = fs.existsSync(rutaRegistroAeropuertos())
+    ? null
+    : leerJson(path.join(rutaRaizDatos(), 'data', 'nombres-aeropuertos.json'), 'nombres-aeropuertos.json');
+  if (typeof antiguos === 'object' && antiguos !== null && !Array.isArray(antiguos)) {
+    for (const [icao, valor] of Object.entries(antiguos as Record<string, unknown>)) {
+      const codigo = icao.trim().toUpperCase();
+      if (!PATRON_ICAO.test(codigo) || typeof valor !== 'string') continue;
+      const nombre = normalizarNombreAeropuerto(valor);
+      if (nombre === '' || nombre.length > MAX_NOMBRE_AEROPUERTO) continue;
+      if (registro[codigo]?.nombre === undefined) {
+        registro[codigo] = { ...registro[codigo], nombre };
+      }
+    }
+  }
+  return registro;
+}
+
+function guardarRegistroAeropuertos(registro: Record<string, RegistroAeropuertoDatos>): void {
+  escribirJsonAtomico(rutaRegistroAeropuertos(), registro);
+}
+
+// Actualiza nombre, FIR o la marca de aeropuerto añadido. Un nombre o FIR vacío
+// quita el valor personalizado (vuelve al del catálogo o queda sin FIR).
+export function actualizarRegistroAeropuerto(
+ icao: string,
+  cambios: { nombre?: string | null; fir?: string | null; anadido?: boolean },
+): void {
+  const codigo = normalizarIcao(icao);
+  const registro = cargarRegistroAeropuertos();
+  const entrada: RegistroAeropuertoDatos = { ...registro[codigo] };
+  if (cambios.anadido === true) entrada.anadido = true;
+  if (cambios.nombre !== undefined && cambios.nombre !== null) {
+    const nombre = normalizarNombreAeropuerto(cambios.nombre);
+    if (nombre.length > MAX_NOMBRE_AEROPUERTO) {
+      throw new Error(`El nombre no puede superar los ${MAX_NOMBRE_AEROPUERTO} caracteres`);
+    }
+    if (nombre === '') delete entrada.nombre;
+    else entrada.nombre = nombre;
+  }
+  if (cambios.fir !== undefined && cambios.fir !== null) {
+    const fir = normalizarFir(cambios.fir);
+    if (fir === '') {
+      delete entrada.fir;
+    } else if (!PATRON_FIR.test(fir)) {
+      throw new Error('El FIR debe tener entre 2 y 8 letras o números (por ejemplo LECB)');
+    } else {
+      entrada.fir = fir;
+    }
+  }
+  if (entrada.nombre === undefined && entrada.fir === undefined && entrada.anadido !== true) {
+    delete registro[codigo];
+  } else {
+    registro[codigo] = entrada;
+  }
+  guardarRegistroAeropuertos(registro);
+}
+
+export function eliminarRegistroAeropuerto(icao: string): void {
+  const codigo = normalizarIcao(icao);
+  const registro = cargarRegistroAeropuertos();
+  if (registro[codigo] === undefined) return;
+  delete registro[codigo];
+  guardarRegistroAeropuertos(registro);
+}
+
+// Nombres personalizados, para los listados de exportación y comprobación.
+export function cargarNombresAeropuertos(): Record<string, string> {
+  const nombres: Record<string, string> = {};
+  for (const [icao, entrada] of Object.entries(cargarRegistroAeropuertos())) {
+    if (entrada.nombre !== undefined) nombres[icao] = entrada.nombre;
+  }
+  return nombres;
+}
+
+// FIR personalizadas, para los listados de exportación y comprobación.
+export function cargarFirsAeropuertos(): Record<string, string> {
+  const firs: Record<string, string> = {};
+  for (const [icao, entrada] of Object.entries(cargarRegistroAeropuertos())) {
+    if (entrada.fir !== undefined) firs[icao] = entrada.fir;
+  }
+  return firs;
+}
+
+// Indica si existe la carpeta de datos de un aeropuerto.
+export function existeCarpetaAeropuerto(icao: string): boolean {
+  return fs.existsSync(rutaCarpetaAeropuerto(icao));
+}
+
 // Configuración global. Si el fichero no existe o está dañado, no hay carpeta
 // de exportación por defecto (se pedirá al usuario al exportar).
 export function cargarConfiguracion(): Configuracion {
@@ -572,6 +714,24 @@ export function eliminarStands(icao: string): void {
   fs.rmSync(rutaFichero(icao, 'stands.json'), { force: true });
 }
 
+// Códigos ICAO de las carpetas de data/ que tienen algún dato guardado.
+export function listarIcaosConCarpetaDatos(): string[] {
+  const carpeta = path.join(rutaRaizDatos(), 'data');
+  if (!fs.existsSync(carpeta)) return [];
+  return fs
+    .readdirSync(carpeta, { withFileTypes: true })
+    .filter((entrada) => entrada.isDirectory() && PATRON_ICAO.test(entrada.name))
+    .map((entrada) => entrada.name)
+    .filter((icao) => {
+      try {
+        return fs.readdirSync(path.join(carpeta, icao)).length > 0;
+      } catch {
+        return false;
+      }
+    })
+    .sort();
+}
+
 // Códigos ICAO de las carpetas de data/ que tienen stands.json (aeropuertos con
 // datos guardados, incluidos los importados que no están en el catálogo).
 export function listarIcaosConDatos(): string[] {
@@ -837,6 +997,7 @@ export function eliminarAeropuerto(icao: string): void {
   const carpeta = rutaCarpetaAeropuerto(codigo);
   const habiaDatos = fs.existsSync(carpeta);
   fs.rmSync(carpeta, { recursive: true, force: true });
+  eliminarRegistroAeropuerto(codigo);
   const cache = path.join(rutaRaizDatos(), 'cache');
   if (fs.existsSync(cache)) {
     for (const nombre of fs.readdirSync(cache)) {

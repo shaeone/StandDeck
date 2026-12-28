@@ -14,10 +14,17 @@ export const FIRS: readonly Fir[] = [
   { codigo: 'GCCC', nombre: 'Canarias' },
 ];
 
+export const NOMBRE_AEROPUERTO_IMPORTADO = 'Aeropuerto importado';
+
+// Aeropuerto del catálogo: siempre tiene FIR.
+export interface AeropuertoCatalogo extends Aeropuerto {
+  fir: CodigoFir;
+}
+
 // Catálogo de aeropuertos de la red AENA incluidos en el selector.
 // Los ocho primeros son los principales; el resto cubre aeropuertos cuya tabla de
 // puestos de estacionamiento (PRKG) se publica en HTML dentro del AIP de ENAIRE.
-export const AEROPUERTOS: readonly Aeropuerto[] = [
+export const AEROPUERTOS: readonly AeropuertoCatalogo[] = [
   { icao: 'LEMD', nombre: 'Adolfo Suárez Madrid-Barajas', lat: 40.4722, lon: -3.5609, fir: 'LECM' },
   { icao: 'LEBL', nombre: 'Josep Tarradellas Barcelona-El Prat', lat: 41.2974, lon: 2.0833, fir: 'LECB' },
   { icao: 'LEMG', nombre: 'Málaga-Costa del Sol', lat: 36.6749, lon: -4.4991, fir: 'LECM' },
@@ -49,6 +56,11 @@ export const AEROPUERTOS: readonly Aeropuerto[] = [
   { icao: 'LEVX', nombre: 'Vigo', lat: 42.2318, lon: -8.6268, fir: 'LECM' },
   { icao: 'LEXJ', nombre: 'Santander', lat: 43.4271, lon: -3.82, fir: 'LECM' },
   { icao: 'LEZG', nombre: 'Zaragoza', lat: 41.6662, lon: -1.0416, fir: 'LECM' },
+  { icao: 'LEDA', nombre: 'Lleida-Alguaire', lat: 41.7279, lon: 0.535, fir: 'LECB' },
+  { icao: 'LEGE', nombre: 'Girona-Costa Brava', lat: 41.901, lon: 2.7605, fir: 'LECB' },
+  { icao: 'LELC', nombre: 'Murcia-San Javier', lat: 37.775, lon: -0.8124, fir: 'LECM' },
+  { icao: 'LEMI', nombre: 'Región de Murcia', lat: 37.803, lon: -1.1247, fir: 'LECM' },
+  { icao: 'LERS', nombre: 'Reus', lat: 41.1474, lon: 1.1672, fir: 'LECB' },
 ];
 
 export function buscarAeropuerto(icao: string): Aeropuerto | undefined {
@@ -58,6 +70,29 @@ export function buscarAeropuerto(icao: string): Aeropuerto | undefined {
 // FIR de un aeropuerto del catálogo, o null si no está en el catálogo.
 export function firDeAeropuerto(icao: string): CodigoFir | null {
   return buscarAeropuerto(icao)?.fir ?? null;
+}
+
+// Nombre visible de un aeropuerto: el personalizado si existe; si no, el del
+// catálogo o el genérico de aeropuerto importado.
+export function nombreAeropuerto(
+  icao: string,
+  nombresPersonalizados: Readonly<Record<string, string>> = {},
+): string {
+  const codigo = icao.trim().toUpperCase();
+  const propio = nombresPersonalizados[codigo];
+  if (propio !== undefined && propio !== '') return propio;
+  return buscarAeropuerto(codigo)?.nombre ?? NOMBRE_AEROPUERTO_IMPORTADO;
+}
+
+// Ordena una lista de aeropuertos por nombre (y por ICAO si se repite).
+export function ordenarPorNombre<T extends { icao: string; nombre: string }>(
+  lista: readonly T[],
+): T[] {
+  return [...lista].sort(
+    (a, b) =>
+      a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base', numeric: true }) ||
+      a.icao.localeCompare(b.icao),
+  );
 }
 
 export function nombreFir(codigo: CodigoFir): string {

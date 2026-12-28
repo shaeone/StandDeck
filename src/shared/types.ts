@@ -142,17 +142,23 @@ export interface Stand extends CamposGrPlugin {
   grpluginOriginal?: StandGRPlugin;
 }
 
-// FIR (Flight Information Region) a la que pertenece un aeropuerto. LECM y LECB
-// agrupan los aeropuertos de la España peninsular y Baleares, y GCCC Canarias;
-// coincide con los ficheros GRpluginStands.txt de la división (LECM, LECB, GCCC).
-export type CodigoFir = 'LECB' | 'LECM' | 'GCCC';
+// FIR (Flight Information Region) a la que pertenece un aeropuerto. Las FIR
+// conocidas de la división son LECB (Barcelona), LECM (Madrid) y GCCC
+// (Canarias), pero también se puede escribir cualquier otro código a mano.
+export type CodigoFir = string;
 
 export interface Aeropuerto {
   icao: string;
   nombre: string;
   lat: number;
   lon: number;
-  fir: CodigoFir;
+  fir: CodigoFir | null; // null si no tiene FIR asignado
+}
+
+// Datos editables de un aeropuerto.
+export interface DatosAeropuerto {
+  nombre: string;
+  fir: string;
 }
 
 // Aviso o error con la línea del fichero o la fila de la tabla donde se detectó.
@@ -361,6 +367,8 @@ export interface ResultadoExportacionConjunto {
 // API que el preload expone en window.standdeck.
 export interface ApiStandDeck {
   obtenerAeropuertos: () => Promise<Aeropuerto[]>;
+  editarAeropuerto: (icao: string, datos: DatosAeropuerto) => Promise<Aeropuerto[]>;
+  crearAeropuerto: (icao: string, datos: DatosAeropuerto) => Promise<Aeropuerto[]>;
   cargarStands: (icao: string) => Promise<ResultadoCarga>;
   cargarAipUrl: (icao: string, urls: string[]) => Promise<ResultadoCargaAip>;
   obtenerUrlsAip: (icao: string) => Promise<string[]>;
@@ -385,7 +393,7 @@ export interface ApiStandDeck {
   aplicarRevisionAip: (idRevision: string, seleccion: SeleccionRevisionAip) => Promise<ResultadoRevision>;
   descartarRevisionAip: (idRevision: string) => Promise<void>;
   resetearAeropuerto: (icao: string) => Promise<void>;
-  eliminarAeropuerto: (icao: string) => Promise<void>;
+  eliminarAeropuerto: (icao: string) => Promise<Aeropuerto[]>;
   abrirCarpetaDatos: (icao?: string) => Promise<void>;
   aircraftDb: AircraftDbApi;
 }

@@ -1,5 +1,6 @@
-// Mapa Leaflet con un marcador por stand y OpenStreetMap como capa base; el modo
-// oscuro se consigue con un filtro CSS sobre las teselas (sin API ni claves).
+// Mapa Leaflet con un marcador por stand. La capa base puede ser OpenStreetMap
+// (por defecto), Google Maps o Satélite; el modo oscuro se consigue con un
+// filtro CSS sobre las teselas.
 import * as L from 'leaflet';
 import '@geoman-io/leaflet-geoman-free';
 import type { Coordenada, Stand } from '../shared/types';
@@ -27,10 +28,36 @@ export interface OpcionesGeometria {
   onCambio: (cambios: CambiosGeometria) => void;
 }
 
-const URL_TESELAS = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const ATRIBUCION =
-  '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
-const ZOOM_MAXIMO_TESELAS = 19;
+export type TipoMapa = 'osm' | 'google' | 'satelite';
+
+export const ETIQUETA_TIPO_MAPA: Record<TipoMapa, string> = {
+  osm: 'OpenStreetMap',
+  google: 'Google Maps',
+  satelite: 'Satélite',
+};
+
+const ATRIBUCION_GOOGLE =
+  '&copy; <a href="https://www.google.com/maps" target="_blank" rel="noopener">Google</a>';
+
+const CAPAS_MAPA: Record<TipoMapa, { url: string; atribucion: string; zoomMaximo: number }> = {
+  osm: {
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    atribucion:
+      '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+    zoomMaximo: 19,
+  },
+  google: {
+    url: 'https://mt1.google.com/vt/lyrs=m&hl=es&x={x}&y={y}&z={z}',
+    atribucion: ATRIBUCION_GOOGLE,
+    zoomMaximo: 20,
+  },
+  satelite: {
+    url: 'https://mt1.google.com/vt/lyrs=s&hl=es&x={x}&y={y}&z={z}',
+    atribucion: ATRIBUCION_GOOGLE,
+    zoomMaximo: 20,
+  },
+};
+
 const ZOOM_CENTRADO = 16;
 const ZOOM_GEOMETRIA = 17;
 
@@ -122,6 +149,8 @@ interface EstadoGeometria {
 
 export class MapaStands {
   private readonly mapa: L.Map;
+  private capaBase: L.TileLayer;
+  private tipoMapa: TipoMapa = 'osm';
   private readonly capa: L.LayerGroup;
   private readonly marcadores = new Map<string, L.Marker>();
   private readonly stands = new Map<string, Stand>();
@@ -180,10 +209,8 @@ export class MapaStands {
     this.mapa = L.map(contenedor, { zoomControl: true, minZoom: 3, maxZoom: 20 });
     this.mapa.setView([40.4, -3.6], 6);
 
-    L.tileLayer(URL_TESELAS, {
-      maxZoom: ZOOM_MAXIMO_TESELAS,
-      attribution: ATRIBUCION,
-    }).addTo(this.mapa);
+    this.capaBase = this.crearCapaBase(this.tipoMapa);
+    this.capaBase.addTo(this.mapa);
 
     this.capa = L.layerGroup().addTo(this.mapa);
     this.capaGeometriaPoligono = L.layerGroup();
@@ -382,6 +409,20 @@ export class MapaStands {
       this.marcadores.set(stand.id, marcador);
       this.stands.set(stand.id, stand);
     }
+  }
+
+  private crearCapaBase(tipo: TipoMapa): L.TileLayer {
+    const capa = CAPAS_MAPA[tipo];
+    return L.tileLayer(capa.url, { maxZoom: capa.zoomMaximo, attribution: capa.atribucion });
+  }
+
+  // Cambia el mapa base: OpenStreetMap, Google Maps o Satélite.
+  setTipoMapa(tipo: TipoMapa): void {
+    if (tipo === this.tipoMapa) return;
+    this.tipoMapa = tipo;
+    this.mapa.removeLayer(this.capaBase);
+    this.capaBase = this.crearCapaBase(tipo);
+    this.capaBase.addTo(this.mapa);
   }
 
   // Cambia el campo que colorea los marcadores (salida, Schengen, prioridad, WTC o USE).

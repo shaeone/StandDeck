@@ -17,7 +17,6 @@ import type {
   ResultadoRevision,
   Stand,
 } from '../shared/types';
-import { AEROPUERTOS } from '../shared/aeropuertos';
 import {
   normalizarVersionInfo,
   resumirBaseAeronaves,
@@ -45,6 +44,7 @@ import {
 import { obtenerConfiguracion, seleccionarCarpetaExportacion } from './configuracion';
 import { aplicarRevisionAip, descartarRevisionAip } from './revision-aip';
 import { comprobarAipTodos } from './comprobacion-aip';
+import { crearAeropuerto, editarAeropuerto, listarAeropuertos } from './aeropuertos';
 
 function exigirTexto(valor: unknown, descripcion: string): string {
   if (typeof valor !== 'string' || valor.trim() === '') {
@@ -78,7 +78,17 @@ function notificarEstadoAircraftDb(estado: EstadoBaseAeronaves): void {
 }
 
 export function registrarIpc(): void {
-  ipcMain.handle('aeropuertos:listar', (): Aeropuerto[] => [...AEROPUERTOS]);
+  ipcMain.handle('aeropuertos:listar', (): Aeropuerto[] => listarAeropuertos());
+
+  // Edita el nombre y el FIR de un aeropuerto existente y devuelve el listado.
+  ipcMain.handle('aeropuertos:editar', (_evento, icao: unknown, datos: unknown): Aeropuerto[] => {
+    return editarAeropuerto(exigirIcao(icao), datos);
+  });
+
+  // Crea un aeropuerto a mano y devuelve el listado.
+  ipcMain.handle('aeropuertos:crear', (_evento, icao: unknown, datos: unknown): Aeropuerto[] => {
+    return crearAeropuerto(exigirIcao(icao), datos);
+  });
 
   ipcMain.handle('stands:cargar', (_evento, icao: unknown): ResultadoCarga => cargarStandsDeDisco(icao));
 
@@ -117,9 +127,10 @@ export function registrarIpc(): void {
     return persistencia.deshacerUltimoCambio(exigirIcao(icao));
   });
 
-  // Elimina todos los datos guardados del aeropuerto (no toca el log de parseo).
-  ipcMain.handle('aeropuerto:eliminar', (_evento, icao: unknown): void => {
+  // Elimina el aeropuerto y todos sus datos guardados (no toca el log de parseo).
+  ipcMain.handle('aeropuerto:eliminar', (_evento, icao: unknown): Aeropuerto[] => {
     persistencia.eliminarAeropuerto(exigirIcao(icao));
+    return listarAeropuertos();
   });
 
   // Reset: borra stands y originales GRPlugin; conserva aip-original y caché.

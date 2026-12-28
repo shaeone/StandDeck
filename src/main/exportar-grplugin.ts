@@ -13,7 +13,7 @@ import {
   type AeropuertoExportacion,
 } from '../shared/grplugin';
 import { prepararStandsParaExportar } from '../shared/aircraft-db';
-import { AEROPUERTOS, buscarAeropuerto } from '../shared/aeropuertos';
+import { listarAeropuertos } from './aeropuertos';
 import { analizarSalud } from '../shared/salud';
 import { cargarAircraftDbLocal } from './aircraft-db';
 import { resolverCarpetaExportacion } from './configuracion';
@@ -75,31 +75,34 @@ export async function exportarAeropuerto(
 // Aeropuertos con stands guardados que se pueden elegir en la exportación
 // conjunta: los del catálogo (con su FIR) y los importados que no están en él.
 export function listarAeropuertosExportables(): AeropuertoExportable[] {
-  const enCatalogo = AEROPUERTOS.map((aeropuerto) => aeropuerto.icao);
-  const extras = persistencia
-    .listarIcaosConDatos()
-    .filter((icao) => !enCatalogo.includes(icao))
-    .sort();
   const resultado: AeropuertoExportable[] = [];
-  for (const codigo of [...enCatalogo, ...extras]) {
-    const aeropuerto = buscarAeropuerto(codigo);
-    const base = {
-      icao: codigo,
-      nombre: aeropuerto?.nombre ?? 'Aeropuerto importado',
-      fir: aeropuerto?.fir ?? null,
-    };
+  for (const aeropuerto of listarAeropuertos()) {
     let stands = null;
     let problema: string | null = null;
     try {
-      stands = persistencia.cargarStands(codigo);
+      stands = persistencia.cargarStands(aeropuerto.icao);
     } catch (error) {
       problema = mensajeDeError(error);
     }
     if (stands === null || stands.length === 0) {
-      if (problema !== null) resultado.push({ ...base, stands: 0, problema });
+      if (problema !== null) {
+        resultado.push({
+          icao: aeropuerto.icao,
+          nombre: aeropuerto.nombre,
+          fir: aeropuerto.fir,
+          stands: 0,
+          problema,
+        });
+      }
       continue;
     }
-    resultado.push({ ...base, stands: stands.length, problema });
+    resultado.push({
+      icao: aeropuerto.icao,
+      nombre: aeropuerto.nombre,
+      fir: aeropuerto.fir,
+      stands: stands.length,
+      problema,
+    });
   }
   return resultado;
 }

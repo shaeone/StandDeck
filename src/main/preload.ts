@@ -50,6 +50,10 @@ const aircraftDb: AircraftDbApi = {
 
 const api: ApiStandDeck = {
   obtenerAeropuertos: () => ipcRenderer.invoke('aeropuertos:listar') as Promise<Aeropuerto[]>,
+  editarAeropuerto: (icao, datos) =>
+    ipcRenderer.invoke('aeropuertos:editar', icao, datos) as Promise<Aeropuerto[]>,
+  crearAeropuerto: (icao, datos) =>
+    ipcRenderer.invoke('aeropuertos:crear', icao, datos) as Promise<Aeropuerto[]>,
   cargarStands: (icao) => ipcRenderer.invoke('stands:cargar', icao) as Promise<ResultadoCarga>,
   cargarAipUrl: (icao, urls) =>
     ipcRenderer.invoke('aip:cargar-url', icao, urls) as Promise<ResultadoCargaAip>,
@@ -86,7 +90,8 @@ const api: ApiStandDeck = {
   descartarRevisionAip: (idRevision) =>
     ipcRenderer.invoke('aip:descartar-revision', idRevision) as Promise<void>,
   resetearAeropuerto: (icao) => ipcRenderer.invoke('aeropuerto:reset', icao) as Promise<void>,
-  eliminarAeropuerto: (icao) => ipcRenderer.invoke('aeropuerto:eliminar', icao) as Promise<void>,
+  eliminarAeropuerto: (icao) =>
+    ipcRenderer.invoke('aeropuerto:eliminar', icao) as Promise<Aeropuerto[]>,
   abrirCarpetaDatos: (icao) => ipcRenderer.invoke('datos:abrir-carpeta', icao) as Promise<void>,
   aircraftDb,
 };

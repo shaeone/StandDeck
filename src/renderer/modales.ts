@@ -1,12 +1,69 @@
 // Diálogos modales: carga de AIP por URL, importación de GRPlugin y confirmaciones.
-import type { AnalisisGrPlugin, AvisoParseo, EstrategiaFusion } from '../shared/types';
+import type {
+  AnalisisGrPlugin,
+  AvisoParseo,
+  DatosAeropuerto,
+  EstrategiaFusion,
+} from '../shared/types';
+import { AEROPUERTOS, FIRS, nombreFir } from '../shared/aeropuertos';
 import { esUrlAipValida, separarUrlsAip } from '../shared/urls-aip';
 import { escaparHtml } from './util';
+
+const PATRON_ICAO = /^[A-Z]{4}$/;
+const PATRON_FIR = /^[A-Z0-9]{2,8}$/;
+const MAX_NOMBRE_AEROPUERTO = 80;
 
 function obtenerElemento<T extends HTMLElement>(raiz: ParentNode, selector: string): T {
   const elemento = raiz.querySelector<T>(selector);
   if (elemento === null) throw new Error(`Elemento no encontrado en la interfaz: ${selector}`);
   return elemento;
+}
+
+// Rellena una lista de sugerencias con los aeropuertos del catálogo.
+function llenarDatalistAeropuertos(datalist: HTMLDataListElement, icaoActual = ''): void {
+  const opciones = AEROPUERTOS.map((aeropuerto) => ({
+    valor: aeropuerto.icao,
+    texto: `${aeropuerto.icao} — ${aeropuerto.nombre}`,
+  }));
+  if (icaoActual !== '' && !opciones.some((opcion) => opcion.valor === icaoActual)) {
+    opciones.push({ valor: icaoActual, texto: icaoActual });
+  }
+  datalist.replaceChildren(
+    ...opciones.map(({ valor, texto }) => {
+      const opcion = document.createElement('option');
+      opcion.value = valor;
+      opcion.textContent = texto;
+      return opcion;
+    }),
+  );
+}
+
+// Rellena una lista de sugerencias con las FIR conocidas y las que ya existen.
+function llenarDatalistFirs(
+  datalist: HTMLDataListElement,
+  codigosExistentes: readonly string[],
+  firActual = '',
+): void {
+  const codigos = [
+    ...new Set([
+      ...FIRS.map((fir) => fir.codigo),
+      ...codigosExistentes,
+      ...(firActual !== '' ? [firActual] : []),
+    ]),
+  ];
+  datalist.replaceChildren(
+    ...codigos.map((codigo) => {
+      const opcion = document.createElement('option');
+      opcion.value = codigo;
+      const nombre = nombreFir(codigo);
+      opcion.textContent = nombre === codigo ? codigo : `${codigo} — ${nombre}`;
+      return opcion;
+    }),
+  );
+}
+
+function normalizarFirFormulario(valor: string): string {
+  return valor.trim().toUpperCase().replace(/\s+/g, '');
 }
 
 // --- Diálogo "Cargar AIP (URL)" ---------------------------------------------
@@ -15,22 +72,29 @@ export class DialogoUrl {
   private readonly dialogo: HTMLDialogElement;
   private readonly formulario: HTMLFormElement;
   private readonly entrada: HTMLTextAreaElement;
-  private readonly icao: HTMLElement;
+  private readonly entradaIcao: HTMLInputElement;
+  private readonly sugerenciasIcao: HTMLDataListElement;
   private readonly error: HTMLElement;
   private readonly botonCancelar: HTMLButtonElement;
-  private alAceptar: ((urls: string[]) => void) | null = null;
+  private alAceptar: ((icao: string, urls: string[]) => void) | null = null;
 
   constructor(dialogo: HTMLDialogElement) {
     this.dialogo = dialogo;
     this.formulario = obtenerElemento<HTMLFormElement>(dialogo, '#form-url');
     this.entrada = obtenerElemento<HTMLTextAreaElement>(dialogo, '#url-aip');
-    this.icao = obtenerElemento(dialogo, '#dialogo-url-icao');
+    this.entradaIcao = obtenerElemento<HTMLInputElement>(dialogo, '#url-icao');
+    this.sugerenciasIcao = obtenerElemento<HTMLDataListElement>(dialogo, '#url-icao-sugerencias');
     this.error = obtenerElemento(dialogo, '#url-error');
     this.botonCancelar = obtenerElemento<HTMLButtonElement>(dialogo, '#url-cancelar');
 
     this.botonCancelar.addEventListener('click', () => this.dialogo.close());
     this.formulario.addEventListener('submit', (evento) => {
       evento.preventDefault();
+      const icao = this.entradaIcao.value.trim().toUpperCase();
+      if (!PATRON_ICAO.test(icao)) {
+        this.mostrarError('Escribe un código ICAO de 4 letras (por ejemplo LEPA)');
+        return;
+      }
       const urls = separarUrlsAip(this.entrada.value);
       if (urls.length === 0) {
         this.mostrarError('Escribe al menos una URL del AIP');
@@ -48,7 +112,7 @@ export class DialogoUrl {
       const accion = this.alAceptar;
       this.alAceptar = null;
       this.dialogo.close();
-      accion?.(urls);
+      accion?.(icao, urls);
     });
     // Al cerrar con Esc se descarta la acción pendiente.
     this.dialogo.addEventListener('close', () => {
@@ -57,17 +121,228 @@ export class DialogoUrl {
   }
 
   abrir(
-    icao: string,
-    alAceptar: (urls: string[]) => void,
+    icaoInicial: string,
+    alAceptar: (icao: string, urls: string[]) => void,
     urlsIniciales: readonly string[] = [],
   ): void {
     this.alAceptar = alAceptar;
-    this.icao.textContent = icao;
+    this.entradaIcao.value = icaoInicial;
+    llenarDatalistAeropuertos(this.sugerenciasIcao, icaoInicial);
     this.entrada.value = urlsIniciales.join('\n');
     this.mostrarError(null);
     this.dialogo.showModal();
-    this.entrada.focus();
-    if (urlsIniciales.length > 0) this.entrada.select();
+    if (icaoInicial === '') {
+      this.entradaIcao.focus();
+    } else {
+      this.entrada.focus();
+      if (urlsIniciales.length > 0) this.entrada.select();
+    }
+  }
+
+  private mostrarError(mensaje: string | null): void {
+    if (mensaje === null) {
+      this.error.hidden = true;
+      this.error.textContent = '';
+    } else {
+      this.error.textContent = mensaje;
+      this.error.hidden = false;
+    }
+  }
+}
+
+// --- Diálogo "Cargar AIP (archivo)" ----------------------------------------
+
+export class DialogoAipArchivo {
+  private readonly dialogo: HTMLDialogElement;
+  private readonly formulario: HTMLFormElement;
+  private readonly entradaIcao: HTMLInputElement;
+  private readonly sugerenciasIcao: HTMLDataListElement;
+  private readonly error: HTMLElement;
+  private readonly botonCancelar: HTMLButtonElement;
+  private alAceptar: ((icao: string) => void) | null = null;
+
+  constructor(dialogo: HTMLDialogElement) {
+    this.dialogo = dialogo;
+    this.formulario = obtenerElemento<HTMLFormElement>(dialogo, '#form-aip-archivo');
+    this.entradaIcao = obtenerElemento<HTMLInputElement>(dialogo, '#aip-archivo-icao');
+    this.sugerenciasIcao = obtenerElemento<HTMLDataListElement>(
+      dialogo,
+      '#aip-archivo-icao-sugerencias',
+    );
+    this.error = obtenerElemento(dialogo, '#aip-archivo-error');
+    this.botonCancelar = obtenerElemento<HTMLButtonElement>(dialogo, '#aip-archivo-cancelar');
+
+    this.botonCancelar.addEventListener('click', () => this.dialogo.close());
+    this.formulario.addEventListener('submit', (evento) => {
+      evento.preventDefault();
+      const icao = this.entradaIcao.value.trim().toUpperCase();
+      if (!PATRON_ICAO.test(icao)) {
+        this.mostrarError('Escribe un código ICAO de 4 letras (por ejemplo LEPA)');
+        return;
+      }
+      const accion = this.alAceptar;
+      this.alAceptar = null;
+      this.dialogo.close();
+      accion?.(icao);
+    });
+    this.dialogo.addEventListener('close', () => {
+      this.alAceptar = null;
+    });
+  }
+
+  abrir(icaoInicial: string, alAceptar: (icao: string) => void): void {
+    this.alAceptar = alAceptar;
+    this.entradaIcao.value = icaoInicial;
+    llenarDatalistAeropuertos(this.sugerenciasIcao, icaoInicial);
+    this.mostrarError(null);
+    this.dialogo.showModal();
+    this.entradaIcao.focus();
+    this.entradaIcao.select();
+  }
+
+  private mostrarError(mensaje: string | null): void {
+    if (mensaje === null) {
+      this.error.hidden = true;
+      this.error.textContent = '';
+    } else {
+      this.error.textContent = mensaje;
+      this.error.hidden = false;
+    }
+  }
+}
+
+// --- Diálogo "Añadir / Editar aeropuerto" ----------------------------------
+
+export class DialogoAeropuerto {
+  private readonly dialogo: HTMLDialogElement;
+  private readonly formulario: HTMLFormElement;
+  private readonly titulo: HTMLElement;
+  private readonly texto: HTMLElement;
+  private readonly campoIcao: HTMLElement;
+  private readonly entradaIcao: HTMLInputElement;
+  private readonly sugerenciasIcao: HTMLDataListElement;
+  private readonly entradaNombre: HTMLInputElement;
+  private readonly entradaFir: HTMLInputElement;
+  private readonly sugerenciasFir: HTMLDataListElement;
+  private readonly error: HTMLElement;
+  private readonly botonCancelar: HTMLButtonElement;
+  private readonly botonAceptar: HTMLButtonElement;
+  private modo: 'crear' | 'editar' = 'crear';
+  private icaoFijo = '';
+  private icaosExistentes: readonly string[] = [];
+  private alAceptar: ((icao: string, datos: DatosAeropuerto) => void) | null = null;
+
+  constructor(dialogo: HTMLDialogElement) {
+    this.dialogo = dialogo;
+    this.formulario = obtenerElemento<HTMLFormElement>(dialogo, '#form-aeropuerto');
+    this.titulo = obtenerElemento(dialogo, '#dialogo-aeropuerto-titulo');
+    this.texto = obtenerElemento(dialogo, '#aeropuerto-dialogo-texto');
+    this.campoIcao = obtenerElemento(dialogo, '#campo-aeropuerto-icao');
+    this.entradaIcao = obtenerElemento<HTMLInputElement>(dialogo, '#aeropuerto-icao-entrada');
+    this.sugerenciasIcao = obtenerElemento<HTMLDataListElement>(
+      dialogo,
+      '#aeropuerto-icao-sugerencias',
+    );
+    this.entradaNombre = obtenerElemento<HTMLInputElement>(dialogo, '#nombre-aeropuerto-entrada');
+    this.entradaFir = obtenerElemento<HTMLInputElement>(dialogo, '#fir-aeropuerto-entrada');
+    this.sugerenciasFir = obtenerElemento<HTMLDataListElement>(
+      dialogo,
+      '#fir-aeropuerto-sugerencias',
+    );
+    this.error = obtenerElemento(dialogo, '#aeropuerto-error');
+    this.botonCancelar = obtenerElemento<HTMLButtonElement>(dialogo, '#aeropuerto-cancelar');
+    this.botonAceptar = obtenerElemento<HTMLButtonElement>(dialogo, '#aeropuerto-aceptar');
+
+    this.botonCancelar.addEventListener('click', () => this.dialogo.close());
+    this.formulario.addEventListener('submit', (evento) => {
+      evento.preventDefault();
+      const datos = this.leerFormulario();
+      if (datos === null) return;
+      const accion = this.alAceptar;
+      this.alAceptar = null;
+      this.dialogo.close();
+      accion?.(datos.icao, { nombre: datos.nombre, fir: datos.fir });
+    });
+    this.dialogo.addEventListener('close', () => {
+      this.alAceptar = null;
+    });
+  }
+
+  abrirCrear(
+    icaosExistentes: readonly string[],
+    firsExistentes: readonly string[],
+    alAceptar: (icao: string, datos: DatosAeropuerto) => void,
+  ): void {
+    this.modo = 'crear';
+    this.icaoFijo = '';
+    this.icaosExistentes = icaosExistentes;
+    this.alAceptar = alAceptar;
+    this.titulo.textContent = 'Añadir aeropuerto';
+    this.texto.textContent =
+      'Escribe el código ICAO del aeropuerto. El nombre y el FIR son opcionales y se pueden cambiar después.';
+    this.campoIcao.hidden = false;
+    this.entradaIcao.disabled = false;
+    this.entradaIcao.value = '';
+    llenarDatalistAeropuertos(this.sugerenciasIcao);
+    this.entradaNombre.value = '';
+    this.entradaFir.value = '';
+    llenarDatalistFirs(this.sugerenciasFir, firsExistentes);
+    this.botonAceptar.textContent = 'Añadir aeropuerto';
+    this.mostrarError(null);
+    this.dialogo.showModal();
+    this.entradaIcao.focus();
+  }
+
+  abrirEditar(
+    icao: string,
+    datos: DatosAeropuerto,
+    firsExistentes: readonly string[],
+    alAceptar: (icao: string, datos: DatosAeropuerto) => void,
+  ): void {
+    this.modo = 'editar';
+    this.icaoFijo = icao;
+    this.alAceptar = alAceptar;
+    this.titulo.textContent = `Editar aeropuerto ${icao}`;
+    this.texto.textContent =
+      'Cambia el nombre visible o el FIR al que pertenece. Déjalos vacíos para usar los valores originales.';
+    this.campoIcao.hidden = true;
+    this.entradaIcao.disabled = true;
+    this.entradaIcao.value = icao;
+    llenarDatalistAeropuertos(this.sugerenciasIcao, icao);
+    this.entradaNombre.value = datos.nombre;
+    this.entradaFir.value = datos.fir;
+    llenarDatalistFirs(this.sugerenciasFir, firsExistentes, datos.fir);
+    this.botonAceptar.textContent = 'Guardar cambios';
+    this.mostrarError(null);
+    this.dialogo.showModal();
+    this.entradaNombre.focus();
+    this.entradaNombre.select();
+  }
+
+  private leerFormulario(): { icao: string; nombre: string; fir: string } | null {
+    const icao = this.modo === 'crear' ? this.entradaIcao.value.trim().toUpperCase() : this.icaoFijo;
+    if (!PATRON_ICAO.test(icao)) {
+      this.mostrarError('El ICAO debe tener 4 letras (por ejemplo LEPA)');
+      return null;
+    }
+    if (this.modo === 'crear' && this.icaosExistentes.includes(icao)) {
+      this.mostrarError(`El aeropuerto ${icao} ya existe`);
+      return null;
+    }
+    const nombre = this.entradaNombre.value
+      .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (nombre.length > MAX_NOMBRE_AEROPUERTO) {
+      this.mostrarError(`El nombre no puede superar los ${MAX_NOMBRE_AEROPUERTO} caracteres`);
+      return null;
+    }
+    const fir = normalizarFirFormulario(this.entradaFir.value);
+    if (fir !== '' && !PATRON_FIR.test(fir)) {
+      this.mostrarError('El FIR debe tener entre 2 y 8 letras o números (por ejemplo LECB)');
+      return null;
+    }
+    return { icao, nombre, fir };
   }
 
   private mostrarError(mensaje: string | null): void {

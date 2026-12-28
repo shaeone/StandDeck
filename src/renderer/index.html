@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; connect-src 'self' https://tile.openstreetmap.org https://*.tile.openstreetmap.org;"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://mt1.google.com; connect-src 'self' https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://mt1.google.com;"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>StandDeck</title>
@@ -28,6 +28,22 @@
             <span>Aeropuerto</span>
             <select id="selector-aeropuerto"></select>
           </label>
+          <button
+            type="button"
+            id="boton-anadir-aeropuerto"
+            class="boton boton--secundario boton--compacto"
+            title="Añade un aeropuerto por su código ICAO; el nombre y el FIR son opcionales"
+          >
+            Añadir aeropuerto…
+          </button>
+          <button
+            type="button"
+            id="boton-editar-nombre-aeropuerto"
+            class="boton boton--secundario boton--compacto"
+            title="Cambia el nombre y el FIR del aeropuerto seleccionado"
+          >
+            Editar aeropuerto…
+          </button>
           <span id="insignia-estado" class="insignia insignia--vacio" title="Estado de los datos del aeropuerto">Sin datos</span>
         </div>
       </div>
@@ -47,7 +63,7 @@
         <button type="button" id="boton-historial" class="boton boton--secundario" disabled title="Consulta copias anteriores y restaura una versión">Historial</button>
         <button type="button" id="boton-deshacer" class="boton boton--secundario" disabled title="Deshace el último cambio guardado (Ctrl+Z)">Deshacer</button>
         <button type="button" id="boton-resetear" class="boton boton--secundario" disabled title="Borra los stands, los originales GRPlugin y el historial; conserva el AIP original, las exportaciones y la caché">Reset aeropuerto</button>
-        <button type="button" id="boton-eliminar-aeropuerto" class="boton boton--peligro" disabled title="Borra los stands y todos los datos guardados del aeropuerto seleccionado">Eliminar aeropuerto</button>
+        <button type="button" id="boton-eliminar-aeropuerto" class="boton boton--peligro" disabled title="Borra el aeropuerto seleccionado, sus stands y todos sus datos guardados">Eliminar aeropuerto</button>
         <button type="button" id="boton-centrar" class="boton boton--secundario">Centrar mapa</button>
       </nav>
       <div class="barra-herramientas" role="toolbar" aria-label="Barra de herramientas y configuración">
@@ -197,7 +213,10 @@
         <div class="leyenda" aria-label="Leyenda del mapa">
           <div class="leyenda__cabecera">
             <span id="leyenda-titulo" class="leyenda__titulo">Salida</span>
-            <select id="selector-tema-mapa" title="Elige qué campo colorea los marcadores; automático sigue el filtro activo"></select>
+            <div class="leyenda__selectores">
+              <select id="selector-tema-mapa" title="Elige qué campo colorea los marcadores; automático sigue el filtro activo"></select>
+              <select id="selector-tipo-mapa" title="Tipo de mapa: OpenStreetMap, Google Maps o Satélite"></select>
+            </div>
           </div>
           <div id="leyenda-items" class="leyenda__items"></div>
         </div>
@@ -228,8 +247,24 @@
         <p class="dialogo__texto">
           Pega una o varias direcciones (una por línea) de páginas HTML o PDF del AIP de ENAIRE que
           contengan la tabla de puestos de estacionamiento (PRKG). Se unen los stands de todos los
-          documentos y se cargan para <strong id="dialogo-url-icao"></strong>.
+          documentos y se cargan para el aeropuerto indicado. Si el aeropuerto no está en el listado,
+          se crea al cargarlo.
         </p>
+        <label class="campo" for="url-icao">
+          <span>Aeropuerto del AIP (ICAO)</span>
+          <input
+            id="url-icao"
+            name="icao"
+            type="text"
+            maxlength="4"
+            list="url-icao-sugerencias"
+            placeholder="p. ej. LEPA"
+            autocomplete="off"
+            spellcheck="false"
+            required
+          />
+        </label>
+        <datalist id="url-icao-sugerencias"></datalist>
         <label class="campo" for="url-aip">
           <span>URL del AIP (una por línea)</span>
           <textarea
@@ -251,6 +286,88 @@
         <div class="dialogo__acciones">
           <button type="button" id="url-cancelar" class="boton boton--secundario">Cancelar</button>
           <button type="submit" id="url-aceptar" class="boton boton--primario">Descargar y parsear</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="dialogo-aip-archivo" class="dialogo dialogo--estrecho" aria-labelledby="aip-archivo-titulo">
+      <form id="form-aip-archivo" class="dialogo__formulario" novalidate>
+        <h2 id="aip-archivo-titulo" class="dialogo__titulo">Cargar AIP desde archivo</h2>
+        <p class="dialogo__texto">
+          Elige el aeropuerto al que pertenece el AIP. Si no está en el listado, se crea al cargarlo.
+          Después podrás seleccionar uno o varios archivos HTML o PDF.
+        </p>
+        <label class="campo" for="aip-archivo-icao">
+          <span>Aeropuerto del AIP (ICAO)</span>
+          <input
+            id="aip-archivo-icao"
+            name="icao"
+            type="text"
+            maxlength="4"
+            list="aip-archivo-icao-sugerencias"
+            placeholder="p. ej. LEPA"
+            autocomplete="off"
+            spellcheck="false"
+            required
+          />
+        </label>
+        <datalist id="aip-archivo-icao-sugerencias"></datalist>
+        <p id="aip-archivo-error" class="dialogo__error" role="alert" hidden></p>
+        <div class="dialogo__acciones">
+          <button type="button" id="aip-archivo-cancelar" class="boton boton--secundario">Cancelar</button>
+          <button type="submit" id="aip-archivo-aceptar" class="boton boton--primario">Elegir archivos…</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="dialogo-aeropuerto" class="dialogo dialogo--estrecho" aria-labelledby="dialogo-aeropuerto-titulo">
+      <form id="form-aeropuerto" class="dialogo__formulario" novalidate>
+        <h2 id="dialogo-aeropuerto-titulo" class="dialogo__titulo">Añadir aeropuerto</h2>
+        <p id="aeropuerto-dialogo-texto" class="dialogo__texto"></p>
+        <label class="campo" id="campo-aeropuerto-icao" for="aeropuerto-icao-entrada">
+          <span>ICAO</span>
+          <input
+            id="aeropuerto-icao-entrada"
+            name="icao"
+            type="text"
+            maxlength="4"
+            list="aeropuerto-icao-sugerencias"
+            placeholder="p. ej. LEPA"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </label>
+        <datalist id="aeropuerto-icao-sugerencias"></datalist>
+        <label class="campo" for="nombre-aeropuerto-entrada">
+          <span>Nombre</span>
+          <input
+            id="nombre-aeropuerto-entrada"
+            name="nombre"
+            type="text"
+            maxlength="80"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Opcional"
+          />
+        </label>
+        <label class="campo" for="fir-aeropuerto-entrada">
+          <span>FIR</span>
+          <input
+            id="fir-aeropuerto-entrada"
+            name="fir"
+            type="text"
+            maxlength="8"
+            list="fir-aeropuerto-sugerencias"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="p. ej. LECB"
+          />
+        </label>
+        <datalist id="fir-aeropuerto-sugerencias"></datalist>
+        <p id="aeropuerto-error" class="dialogo__error" role="alert" hidden></p>
+        <div class="dialogo__acciones">
+          <button type="button" id="aeropuerto-cancelar" class="boton boton--secundario">Cancelar</button>
+          <button type="submit" id="aeropuerto-aceptar" class="boton boton--primario">Guardar</button>
         </div>
       </form>
     </dialog>
