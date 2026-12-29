@@ -279,9 +279,7 @@ function sanearSeleccion(
       const clave = claveDesignador(designador);
       const alta = altasPermitidas.get(clave);
       if (alta === undefined || ediciones.has(clave)) continue;
-      const datos = registro['datos'];
-      if (typeof datos !== 'object' || datos === null || Array.isArray(datos)) continue;
-      ediciones.set(clave, aplicarEdicionAlta(alta, datos as Record<string, unknown>, db, conocidos));
+      ediciones.set(clave, aplicarEdicionAlta(alta, registro, db, conocidos));
     }
   }
 
