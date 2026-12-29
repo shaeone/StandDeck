@@ -7,17 +7,38 @@
 import { load } from 'cheerio/slim';
 import type { Cheerio, CheerioAPI } from 'cheerio/slim';
 import type { Element } from 'domhandler';
-import type { AvisoParseo, IncompatibilidadNoDescifrable, Salida, StandAIP } from '../shared/types';
+import type {
+  AjusteMaxAcft,
+  AvisoParseo,
+  IncompatibilidadNoDescifrable,
+  Salida,
+  StandAIP,
+} from '../shared/types';
 import { parsearCoordenadaDMS } from '../shared/coords';
-import { interpretarDimensionesAip, interpretarUsoAip } from '../shared/aircraft-db';
+import {
+  interpretarDimensionesAip,
+  interpretarUsoAip,
+  normalizarMaxAcft,
+  type AircraftDatabase,
+} from '../shared/aircraft-db';
 
 export interface ResultadoParserAIP {
   stands: StandAIP[];
   avisos: AvisoParseo[];
   noDescifrables: IncompatibilidadNoDescifrable[];
+  maxAcftAjustes: AjusteMaxAcft[];
 }
 
 export const ERROR_TABLA_PRKG = 'No se detectó la tabla PRKG en el HTML';
+
+// Texto común del aviso de MAX ACFT para HTML y PDF.
+export function mensajeAjusteMaxAcft(fila: number, designador: string, ajuste: AjusteMaxAcft): string {
+  const prefijo = `Fila ${fila} (${designador}): MAX ACFT «${ajuste.texto}»`;
+  if (ajuste.motivo === 'omitido') return `${prefijo}: ${ajuste.detalle}; se omite`;
+  if (ajuste.motivo === 'aeronave-mayor') return `${prefijo}: ${ajuste.detalle}`;
+  const resultado = ajuste.resultado === '' ? '' : ` → ${ajuste.resultado}`;
+  return `${prefijo}${resultado}: ${ajuste.detalle}`;
+}
 
 interface MapaColumnas {
   designador: number;
@@ -328,7 +349,11 @@ function buscarMapaDeColumnas($: CheerioAPI, $tabla: Cheerio<Element>): MapaColu
   return mapearColumnas(combinadas);
 }
 
-export function parsearAIPDetallado(html: string, icao: string): ResultadoParserAIP {
+export function parsearAIPDetallado(
+  html: string,
+  icao: string,
+  db: AircraftDatabase | null = null,
+): ResultadoParserAIP {
   if (typeof html !== 'string' || html.trim() === '') {
     throw new Error('El HTML del AIP está vacío');
   }
@@ -346,7 +371,7 @@ export function parsearAIPDetallado(html: string, icao: string): ResultadoParser
     const $tabla = $(nodoTabla);
     const mapa = buscarMapaDeColumnas($, $tabla);
     if (mapa === null) continue;
-    return extraerStands($, $tabla, mapa, codigo);
+    return extraerStands($, $tabla, mapa, codigo, db);
   }
 
   throw new Error(ERROR_TABLA_PRKG);
@@ -357,10 +382,12 @@ function extraerStands(
   $tabla: Cheerio<Element>,
   mapa: MapaColumnas,
   icao: string,
+  db: AircraftDatabase | null,
 ): ResultadoParserAIP {
   const stands: StandAIP[] = [];
   const avisos: AvisoParseo[] = [];
   const noDescifrables: IncompatibilidadNoDescifrable[] = [];
+  const maxAcftAjustes: AjusteMaxAcft[] = [];
   const vistos = new Set<string>();
   const observacionesPorStand: Array<{ observaciones: string; fila: number }> = [];
 
@@ -420,6 +447,19 @@ function extraerStands(
     // lista que sigue a INCOMP. (y no el texto explicativo de otros párrafos).
     const observaciones = mapa.observaciones === undefined ? '' : (celdas[mapa.observaciones] ?? '');
 
+    const maxAcftBruto = limpiarGuion(leer(mapa.maxAcft));
+    const maxAcftNormalizado = normalizarMaxAcft(maxAcftBruto, db);
+    if (maxAcftNormalizado.ajuste !== undefined) {
+      const ajuste: AjusteMaxAcft = {
+        designador,
+        texto: maxAcftBruto,
+        resultado: maxAcftNormalizado.valor,
+        motivo: maxAcftNormalizado.ajuste.motivo,
+        detalle: maxAcftNormalizado.ajuste.detalle,
+      };
+      maxAcftAjustes.push(ajuste);
+      avisos.push({ fila: numeroFila, mensaje: mensajeAjusteMaxAcft(numeroFila, designador, ajuste) });
+    }
     stands.push({
       icao,
       designador,
@@ -427,7 +467,7 @@ function extraerStands(
       lat: coordenada.lat,
       lon: coordenada.lon,
       salida: interpretarSalida(leer(mapa.salida)),
-      maxAcft: limpiarGuion(leer(mapa.maxAcft)),
+      maxAcft: maxAcftNormalizado.valor,
       incompatibilidades: [],
     });
     observacionesPorStand.push({ observaciones, fila: numeroFila });
@@ -458,5 +498,5 @@ function extraerStands(
     if (dimensiones.heightM !== null) stand.heightM = dimensiones.heightM;
   });
 
-  return { stands, avisos, noDescifrables };
+  return { stands, avisos, noDescifrables, maxAcftAjustes };
 }

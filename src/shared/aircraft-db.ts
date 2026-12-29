@@ -1,7 +1,7 @@
 // Base de datos de características de aeronaves de la FAA (Aircraft
 // Characteristics Database): modelo, utilidades puras de parseo y comparación
 // de versiones. La descarga y el acceso a disco viven en src/main/aircraft-db.ts.
-import type { Stand, StandAIP } from './types';
+import type { MotivoAjusteMaxAcft, Stand, StandAIP } from './types';
 import { USOS } from './defaults';
 
 export interface AircraftCharacteristics {
@@ -758,14 +758,214 @@ export function redondearMetrosAlAlza(valor: number): number {
   return Math.ceil(valor - 1e-9);
 }
 
+// Alias que usan los AIP y que no son la clave ICAO de la base. Se buscan en
+// mayúsculas y sin guiones: EC-145 → EC145 → EC45, S-70 → S70 → H60.
+const ALIAS_CODIGOS_AERONAVES: Readonly<Record<string, string>> = {
+  // Airbus Helicopters / Eurocopter / Aérospatiale
+  EC120: 'EC20', H120: 'EC20',
+  EC130: 'EC30', H130: 'EC30',
+  EC135: 'EC35', H135: 'EC35',
+  EC145: 'EC45', H145: 'EC45', UH72: 'EC45', UH72A: 'EC45',
+  EC155: 'EC55', H155: 'EC55',
+  EC175: 'EC75', H175: 'EC75',
+  EC225: 'EC25', H225: 'EC25',
+  AS332: 'AS32', H215: 'AS32',
+  AS350: 'AS50', H125: 'AS50',
+  AS355: 'AS55',
+  AS360: 'S360', SA360: 'S360',
+  AS365: 'AS65',
+  SA315: 'LAMA',
+  SA316: 'ALO3', SA319: 'ALO3',
+  SA330: 'PUMA',
+  SA341: 'GAZL', SA342: 'GAZL',
+  BO105: 'B105',
+  BK117: 'BK17',
+  // AgustaWestland / Leonardo
+  AW109: 'A109', A109A: 'A109', A109E: 'A109', A109S: 'A109', AW109E: 'A109', AW109S: 'A109',
+  AW119: 'A119',
+  AW139: 'A139',
+  AW169: 'A169',
+  AW189: 'A189',
+  AW101: 'EH10', EH101: 'EH10',
+  // Bell
+  B205: 'UH1', B210: 'UH1', UH1H: 'UH1',
+  B206: 'B06', B206B: 'B06', B206L: 'B06', B206L1: 'B06', B206L3: 'B06', B206L4: 'B06',
+  // Sikorsky, MD Helicopters, Kaman, Boeing y Schweizer
+  S70: 'H60', S70A: 'H60', S70I: 'H60', UH60: 'H60', UH60L: 'H60', UH60M: 'H60',
+  MD500: 'H500', MD500E: 'H500', MD530: 'H500', MD530F: 'H500',
+  MD520: 'MD52', MD520N: 'MD52',
+  MD600: 'MD60',
+  MD900: 'EXPL', MD902: 'EXPL',
+  K1200: 'KMAX',
+  CH46: 'H46', CH47: 'H47', CH53: 'H53S', CH53K: 'H53S',
+  S55: 'S55P', S55A: 'S55P', H19: 'S55P',
+  S58: 'S58P', H34: 'S58P',
+  TH55: 'H269', TH55A: 'H269',
+  OH23: 'UH12', UH12B: 'UH12', UH12C: 'UH12', UH12E: 'UH12', UH12E3: 'UH12', UH12E4: 'UH12',
+};
+
 function datosFaaDeCodigo(codigo: string, db: AircraftDatabase): AircraftCharacteristics | undefined {
-  if (Object.prototype.hasOwnProperty.call(db, codigo)) return db[codigo];
+  const normalizado = codigo.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const alias = ALIAS_CODIGOS_AERONAVES[normalizado];
+  const candidatos = alias === undefined ? [normalizado] : [normalizado, alias];
+  for (const candidato of candidatos) {
+    if (Object.prototype.hasOwnProperty.call(db, candidato)) return db[candidato];
+  }
   // Algunos AIP añaden "W" (winglets) al código: A320W → A320.
-  if (codigo.length >= 4 && codigo.endsWith('W')) {
-    const base = codigo.slice(0, -1);
+  if (normalizado.length >= 4 && normalizado.endsWith('W')) {
+    const base = normalizado.slice(0, -1);
     if (Object.prototype.hasOwnProperty.call(db, base)) return db[base];
   }
   return undefined;
+}
+
+// --- MAX ACFT: solo código ICAO o medida en metros ---------------------------
+
+export interface ResultadoNormalizacionMaxAcft {
+  valor: string; // valor que se importa ('' si se omite)
+  tipo: 'vacio' | 'medida' | 'icao' | 'omitido';
+  ajuste?: { motivo: MotivoAjusteMaxAcft; detalle: string };
+}
+
+// Acepta una medida métrica pura, con prefijos habituales del AIP
+// ("30 m", "30m", "D = 23 m", "HEL MAX DIM 14 m"). Rechaza textos mixtos
+// como "HEL MAX LEN 19.50 m" (eso es una longitud, no una envergadura).
+function interpretarMedidaMetrosPura(texto: string): string | null {
+  const sinNotas = normalizarTextoAip(texto)
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\.$/, '');
+  const patron =
+    /^(?:(?:HEL|HELICOPTEROS?)\s+)?(?:(?:MAX(?:IMO)?\.?\s+)?(?:DIM(?:ENSION(?:ES)?)?|D(?:IAMETRO)?|WING\s*SPAN|WINGSPAN|SPAN|ENVERGADURA)\s*(?:MAX(?:IMO)?\.?)?\s*(?:[:=]\s*)?)?(\d+(?:[.,]\d+)?)\s*(?:M|MTS?|METROS?)$/;
+  const coincidencia = patron.exec(sinNotas);
+  if (coincidencia === null) return null;
+  const valor = Number((coincidencia[1] ?? '').replace(',', '.'));
+  if (!Number.isFinite(valor) || valor <= 0) return null;
+  return `${valor} m`;
+}
+
+// Códigos ICAO de tipo de aeronave formados solo por letras que no están en la
+// base FAA local (CRJX = CRJ-1000) y que el AIP puede usar en MAX ACFT.
+const CODIGOS_ICAO_SOLO_LETRAS = new Set(['CRJX']);
+
+// Resuelve alias y variantes del código (EC-145 → EC45, S-70 → H60). Acepta
+// códigos sintácticamente válidos aunque la base no los tenga.
+export function resolverCodigoAeronave(codigo: string, db: AircraftDatabase | null = null): string | null {
+  const normalizado = codigo.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (normalizado === '') return null;
+  if (db !== null && Object.prototype.hasOwnProperty.call(db, normalizado)) return normalizado;
+  const alias = ALIAS_CODIGOS_AERONAVES[normalizado];
+  if (alias !== undefined) return alias;
+  if (db !== null) {
+    const dato = datosFaaDeCodigo(normalizado, db);
+    if (dato !== undefined) return dato.icaoCode;
+  }
+  if (CODIGOS_ICAO_SOLO_LETRAS.has(normalizado)) return normalizado;
+  // Código ICAO de tipo de aeronave: 2-4 letras/números con al menos una letra y un número.
+  if (/^[A-Z0-9]{2,4}$/.test(normalizado) && /[A-Z]/.test(normalizado) && /[0-9]/.test(normalizado)) {
+    return normalizado;
+  }
+  return null;
+}
+
+// Tamaño de una aeronave para desempatar entre dos códigos: envergadura,
+// longitud, altura y MTOW. Valores ausentes cuentan como 0.
+function vectorTamano(codigo: string, db: AircraftDatabase | null): number[] {
+  if (db === null) return [];
+  const dato = datosFaaDeCodigo(codigo, db);
+  if (dato === undefined) return [];
+  return [
+    Math.max(dato.wingspanM ?? 0, dato.wingspanWithWingletsM ?? 0),
+    dato.lengthM ?? 0,
+    dato.tailHeightM ?? 0,
+    dato.mtowKg ?? 0,
+  ];
+}
+
+// Devuelve true si `a` es de mayor tamaño que `b` según la base FAA.
+export function esAeronaveMayorQue(a: string, b: string, db: AircraftDatabase | null): boolean {
+  const tamanoA = vectorTamano(a, db);
+  const tamanoB = vectorTamano(b, db);
+  if (tamanoA.length === 0 && tamanoB.length === 0) return false;
+  const medidas = Math.max(tamanoA.length, tamanoB.length);
+  for (let i = 0; i < medidas; i += 1) {
+    const va = tamanoA[i] ?? 0;
+    const vb = tamanoB[i] ?? 0;
+    if (va > vb) return true;
+    if (va < vb) return false;
+  }
+  return false;
+}
+
+// Normaliza MAX ACFT: deja solo una medida en metros o un código ICAO. Con dos
+// o más códigos elige la aeronave de mayor tamaño; el resto de tokens se omiten.
+export function normalizarMaxAcft(
+  texto: string,
+  db: AircraftDatabase | null = null,
+): ResultadoNormalizacionMaxAcft {
+  const original = (typeof texto === 'string' ? texto : '').replace(/\s+/g, ' ').trim();
+  if (original === '' || /^[-–—]+$/.test(original)) return { valor: '', tipo: 'vacio' };
+  const sinNotas = normalizarTextoAip(original)
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (sinNotas === '' || /^[-–—]+$/.test(sinNotas)) {
+    return {
+      valor: '',
+      tipo: 'omitido',
+      ajuste: { motivo: 'omitido', detalle: 'sin código ICAO ni medida en metros' },
+    };
+  }
+  const medida = interpretarMedidaMetrosPura(original);
+  if (medida !== null) return { valor: medida, tipo: 'medida' };
+
+  const tokens = sinNotas
+    .split(/[\s,;/&+]+/)
+    .map((token) => token.replace(/^[.:]+|[.:]+$/g, ''))
+    .filter((token) => token !== '');
+  const validos: string[] = [];
+  const descartados: string[] = [];
+  for (const token of tokens) {
+    const codigo = resolverCodigoAeronave(token, db);
+    if (codigo === null) {
+      descartados.push(token);
+      continue;
+    }
+    if (!validos.includes(codigo)) validos.push(codigo);
+  }
+  if (validos.length === 0) {
+    return {
+      valor: '',
+      tipo: 'omitido',
+      ajuste: {
+        motivo: 'omitido',
+        detalle: 'sin código ICAO ni medida en metros',
+      },
+    };
+  }
+  if (validos.length === 1) {
+    const valor = validos[0] ?? '';
+    if (descartados.length > 0) {
+      return {
+        valor,
+        tipo: 'icao',
+        ajuste: { motivo: 'texto-ignorado', detalle: `se omite «${descartados.join(' ')}»` },
+      };
+    }
+    return { valor, tipo: 'icao' };
+  }
+  let elegido = validos[0] ?? '';
+  for (const otro of validos.slice(1)) {
+    if (esAeronaveMayorQue(otro, elegido, db)) elegido = otro;
+  }
+  let detalle = `se elige ${elegido} (mayor tamaño entre ${validos.join(', ')})`;
+  if (descartados.length > 0) detalle += `; se omite «${descartados.join(' ')}»`;
+  return {
+    valor: elegido,
+    tipo: 'icao',
+    ajuste: { motivo: 'aeronave-mayor', detalle },
+  };
 }
 
 // --- Medidas comunes (ancho, largo y alto) para AIP y GRPlugin ---------------
@@ -815,7 +1015,8 @@ export function calcularDimensionesFaa(maxAcft: string, db: AircraftDatabase | n
   const resultado = dimensionesVacias();
   if (db === null || typeof maxAcft !== 'string' || maxAcft.trim() === '') return resultado;
   const sinNotas = maxAcft.replace(/\([^)]*\)/g, ' ').toUpperCase();
-  const codigos = new Set(sinNotas.match(/[A-Z0-9]+/g) ?? []);
+  // Se conservan los guiones para que EC-145, S-70 o A-109 sean un solo código.
+  const codigos = new Set(sinNotas.match(/[A-Z0-9]+(?:-[A-Z0-9]+)*/g) ?? []);
   for (const codigo of codigos) {
     const dato = datosFaaDeCodigo(codigo, db);
     if (dato === undefined) continue;

@@ -73,6 +73,7 @@ export async function comprobarAipTodos(): Promise<ResultadoComprobacionAipTodos
         aip,
         persistencia.cargarAipOriginal(codigo),
         descarga.parseo.noDescifrables,
+        descarga.parseo.maxAcftAjustes,
       );
       const cambios = resumirRevisionAip(revision);
       const notaNoDescifrables =
@@ -81,10 +82,16 @@ export async function comprobarAipTodos(): Promise<ResultadoComprobacionAipTodos
           : cambios.noDescifrables === 1
             ? '; 1 incompatibilidad condicional no descifrable omitida'
             : `; ${cambios.noDescifrables} incompatibilidades condicionales no descifrables omitidas`;
+      const notaMaxAcft =
+        cambios.maxAcftAjustes === 0
+          ? ''
+          : cambios.maxAcftAjustes === 1
+            ? '; 1 valor de MAX ACFT ajustado u omitido'
+            : `; ${cambios.maxAcftAjustes} valores de MAX ACFT ajustados u omitidos`;
       if (hayCambios(revision)) {
         const mensaje =
           `${cambios.campos} campos en ${cambios.modificados} stands, ` +
-          `${cambios.altas} altas y ${cambios.bajas} bajas${notaNoDescifrables}`;
+          `${cambios.altas} altas y ${cambios.bajas} bajas${notaNoDescifrables}${notaMaxAcft}`;
         persistencia.registrarLogParseo(codigo, [
           `Comprobación de cambios del AIP (sin modificar datos): ${mensaje} (AIP con ${aip.length} stands).`,
         ]);
@@ -97,7 +104,7 @@ export async function comprobarAipTodos(): Promise<ResultadoComprobacionAipTodos
           cambios,
         });
       } else {
-        const mensaje = `Sin cambios respecto a los ${stands.length} stands guardados${notaNoDescifrables}.`;
+        const mensaje = `Sin cambios respecto a los ${stands.length} stands guardados${notaNoDescifrables}${notaMaxAcft}.`;
         persistencia.registrarLogParseo(codigo, [
           `Comprobación de cambios del AIP (sin modificar datos): ${mensaje} (AIP con ${aip.length} stands).`,
         ]);

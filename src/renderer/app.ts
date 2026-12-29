@@ -1145,6 +1145,7 @@ class Aplicacion {
     this.registrarErrores(resultado.errores, ` (ver logs/${icao}-parseo.log)`);
     const diferenciasMedidas = resultado.avisosMedidas?.length ?? 0;
     const noDescifrables = resultado.noDescifrables?.length ?? 0;
+    const ajustesMaxAcft = resultado.maxAcftAjustes?.length ?? 0;
     const notasCarga: string[] = [];
     if (diferenciasMedidas > 0) notasCarga.push(`${diferenciasMedidas} diferencias de medidas`);
     if (noDescifrables > 0) {
@@ -1152,6 +1153,13 @@ class Aplicacion {
         noDescifrables === 1
           ? '1 incompatibilidad no descifrable omitida'
           : `${noDescifrables} incompatibilidades no descifrables omitidas`,
+      );
+    }
+    if (ajustesMaxAcft > 0) {
+      notasCarga.push(
+        ajustesMaxAcft === 1
+          ? '1 ajuste de MAX ACFT'
+          : `${ajustesMaxAcft} ajustes de MAX ACFT`,
       );
     }
 
@@ -1199,17 +1207,37 @@ class Aplicacion {
     if (this.estado.cargando) return;
     this.marcarCargando(true);
     try {
+      const eraImportacionInicial =
+        this.estado.aeropuerto === '' || (this.estado.stands.length === 0 && this.estado.hayDatos === false);
       const resultado = await window.standdeck.aplicarRevisionAip(idRevision, seleccion);
+      const aeropuertos = await window.standdeck.obtenerAeropuertos();
+      this.rellenarSelectorAeropuertos(aeropuertos);
+      if (aeropuertos.some((aeropuerto) => aeropuerto.icao === resultado.icao)) {
+        this.selectorAeropuerto.value = resultado.icao;
+      }
       if (resultado.icao === this.estado.aeropuerto) {
-        this.aplicarCambioEnStands(resultado.stands);
-        await this.refrescarHistorial();
+        if (eraImportacionInicial) {
+          this.aplicarStands(resultado.icao, resultado.stands);
+          if (resultado.stands.length > 0) this.mapa.ajustarVista();
+        } else {
+          this.aplicarCambioEnStands(resultado.stands);
+        }
+        await this.refrescarDatosAeropuerto(resultado.icao);
+        if (this.dialogoHistorial.abierto()) {
+          this.dialogoHistorial.actualizar(this.estado.historial, this.estado.movimientos);
+        }
       }
       const plural = (cantidad: number, singular: string, pluralForma: string): string =>
         `${cantidad} ${cantidad === 1 ? singular : pluralForma}`;
       const resumen = `${plural(resultado.aplicados, 'campo', 'campos')}, ${plural(resultado.altas, 'alta', 'altas')}, ${plural(resultado.bajas, 'baja', 'bajas')}`;
       const extra = resultado.descartados > 0 ? `, ${resultado.descartados} sin aplicar` : '';
-      this.registro.info(`Revisión de AIP de ${resultado.icao} aplicada: ${resumen}${extra}.`);
-      this.toasts.mostrar(`AIP de ${resultado.icao} actualizado: ${resumen}`, 'exito', 6000);
+      if (eraImportacionInicial) {
+        this.registro.info(`Importación inicial del AIP de ${resultado.icao} aplicada: ${resumen}${extra}.`);
+        this.toasts.mostrar(`AIP de ${resultado.icao} importado: ${resumen}`, 'exito', 6000);
+      } else {
+        this.registro.info(`Revisión de AIP de ${resultado.icao} aplicada: ${resumen}${extra}.`);
+        this.toasts.mostrar(`AIP de ${resultado.icao} actualizado: ${resumen}`, 'exito', 6000);
+      }
     } catch (error) {
       const mensaje = mensajeDeError(error);
       this.registro.error(`No se pudo aplicar la revisión del AIP: ${mensaje}`);

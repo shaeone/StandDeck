@@ -1,8 +1,16 @@
-// Diálogo de revisión de cambios al recargar el AIP (Fase 3.5).
-// Muestra los campos modificados, los stands nuevos y los que desaparecen del AIP,
-// y aplica solo lo que el usuario marque. Los campos editados en la app llegan sin marcar.
-import type { CampoAip, RevisionAip, SeleccionRevisionAip, StandAIP } from '../shared/types';
-import { ETIQUETA_SALIDA } from '../shared/defaults';
+// Diálogo de revisión de cambios al recargar el AIP (Fase 3.5) y resumen de la
+// importación inicial. Muestra los campos modificados, los stands nuevos y los
+// que desaparecen del AIP, permite editar los stands nuevos antes de importarlos
+// y aplica solo lo que el usuario marque.
+import type {
+  CampoAip,
+  EdicionStandAip,
+  RevisionAip,
+  SeleccionRevisionAip,
+  StandAIP,
+} from '../shared/types';
+import { ETIQUETA_SALIDA, SALIDAS } from '../shared/defaults';
+import { normalizarMaxAcft } from '../shared/aircraft-db';
 import { escaparHtml } from './util';
 
 export interface AccionesRevision {
@@ -20,13 +28,31 @@ function valorHtml(valor: string): string {
   return valor === '' ? '<span class="vacio">—</span>' : escaparHtml(valor);
 }
 
-function resumenAlta(aip: StandAIP): string {
-  const partes = [aip.rampa || '—', aip.maxAcft || '—', ETIQUETA_SALIDA[aip.salida]];
-  return partes.map((parte) => escaparHtml(parte)).join(' · ');
+function opcionesSalida(seleccionada: StandAIP['salida']): string {
+  return SALIDAS.map(
+    (salida) =>
+      `<option value="${salida}"${salida === seleccionada ? ' selected' : ''}>${escaparHtml(ETIQUETA_SALIDA[salida])}</option>`,
+  ).join('');
+}
+
+// Fila editable de un stand nuevo en el resumen de la importación.
+function filaAlta(aip: StandAIP): string {
+  const designador = escaparHtml(aip.designador);
+  return `<tr class="revision-alta" data-alta="${designador}">
+    <td class="revision-alta__marca"><input type="checkbox" data-tipo="alta" value="${designador}" checked aria-label="Importar el stand ${designador}" /></td>
+    <td class="revision-designador">${designador}</td>
+    <td><input type="text" data-edicion="rampa" class="revision-entrada revision-entrada--corta" value="${escaparHtml(aip.rampa)}" aria-label="Rampa del stand ${designador}" autocomplete="off" /></td>
+    <td><input type="text" data-edicion="maxAcft" class="revision-entrada revision-entrada--max" value="${escaparHtml(aip.maxAcft)}" placeholder="ICAO o metros" title="Solo código ICAO o medida en metros; con dos aeronaves se elige la mayor" aria-label="Máx. aeronave del stand ${designador}" autocomplete="off" /></td>
+    <td><select data-edicion="salida" class="revision-entrada" aria-label="Salida del stand ${designador}">${opcionesSalida(aip.salida)}</select></td>
+    <td><input type="text" data-edicion="incompatibilidades" class="revision-entrada revision-entrada--incomp" value="${escaparHtml(aip.incompatibilidades.join(', '))}" placeholder="Separados por comas" aria-label="Incompatibilidades del stand ${designador}" autocomplete="off" /></td>
+    <td><input type="number" data-edicion="lat" class="revision-entrada revision-entrada--coord" step="any" value="${aip.lat}" aria-label="Latitud del stand ${designador}" autocomplete="off" /></td>
+    <td><input type="number" data-edicion="lon" class="revision-entrada revision-entrada--coord" step="any" value="${aip.lon}" aria-label="Longitud del stand ${designador}" autocomplete="off" /></td>
+  </tr>`;
 }
 
 export class DialogoRevision {
   private readonly dialogo: HTMLDialogElement;
+  private readonly titulo: HTMLElement;
   private readonly contenido: HTMLElement;
   private readonly error: HTMLElement;
   private readonly botonCancelar: HTMLButtonElement;
@@ -36,6 +62,7 @@ export class DialogoRevision {
 
   constructor(dialogo: HTMLDialogElement) {
     this.dialogo = dialogo;
+    this.titulo = obtenerElemento(dialogo, '#revision-titulo');
     this.contenido = obtenerElemento(dialogo, '#revision-contenido');
     this.error = obtenerElemento(dialogo, '#revision-error');
     this.botonCancelar = obtenerElemento<HTMLButtonElement>(dialogo, '#revision-cancelar');
@@ -75,7 +102,16 @@ export class DialogoRevision {
     this.alCancelar = acciones.alCancelar;
     this.mostrarError(null);
 
+    const importacionInicial =
+      revision.standsActuales === 0 &&
+      revision.modificados.length === 0 &&
+      revision.bajas.length === 0 &&
+      revision.altas.length > 0;
+    this.titulo.textContent = importacionInicial ? 'Resumen de la importación' : 'Revisión de cambios del AIP';
+    this.botonAplicar.textContent = importacionInicial ? 'Importar seleccionados' : 'Aplicar seleccionados';
+
     const totalCampos = revision.modificados.reduce((suma, stand) => suma + stand.cambios.length, 0);
+    const totalAjustesMax = revision.maxAcftAjustes.length;
     const partes: string[] = [];
 
     if (revision.modificados.length > 0) {
@@ -117,13 +153,15 @@ export class DialogoRevision {
     }
 
     if (revision.altas.length > 0) {
-      const items = revision.altas
-        .map(
-          (aip) => `<li><label><input type="checkbox" data-tipo="alta" value="${escaparHtml(aip.designador)}" checked /> <strong>${escaparHtml(aip.designador)}</strong> · ${resumenAlta(aip)}</label></li>`,
-        )
-        .join('');
-      partes.push(`<h3>Nuevos en el AIP (${revision.altas.length})</h3>
-        <ul class="revision-lista-simple">${items}</ul>`);
+      const filas = revision.altas.map((aip) => filaAlta(aip)).join('');
+      partes.push(`<h3>${importacionInicial ? `Stands a importar (${revision.altas.length})` : `Nuevos en el AIP (${revision.altas.length})`}</h3>
+        <p class="dialogo__pista">Puedes editar los datos de cada stand antes de importarlo. En «Máx. aeronave» solo se admite un código ICAO o una medida en metros; si hay dos aeronaves, se elige la de mayor tamaño. Desmarca los que no quieras importar.</p>
+        <div class="revision-altas-scroll">
+          <table class="revision-tabla revision-tabla--altas">
+            <thead><tr><th>Importar</th><th>Stand</th><th>Rampa</th><th>Máx. aeronave</th><th>Salida</th><th>Incompatibles</th><th>Lat</th><th>Lon</th></tr></thead>
+            <tbody>${filas}</tbody>
+          </table>
+        </div>`);
     }
 
     if (revision.bajas.length > 0) {
@@ -162,13 +200,36 @@ export class DialogoRevision {
           ? ' Además, <strong>1</strong> incompatibilidad condicional no descifrable se omite y no se importa.'
           : ` Además, <strong>${totalNoDescifrables}</strong> incompatibilidades condicionales no descifrables se omiten y no se importan.`;
 
-    this.contenido.innerHTML = `
-      <p id="revision-resumen" class="dialogo__texto">
-        El AIP de <strong>${escaparHtml(revision.icao)}</strong> tiene ${revision.standsAip} stands; hay
+    if (totalAjustesMax > 0) {
+      const items = revision.maxAcftAjustes
+        .map((ajuste) => {
+          const resultado =
+            ajuste.resultado === ''
+              ? 'se omite'
+              : `se importa como <strong>${escaparHtml(ajuste.resultado)}</strong>`;
+          return `<li><strong>${escaparHtml(ajuste.designador)}</strong> · «${escaparHtml(ajuste.texto)}» → ${resultado}: ${escaparHtml(ajuste.detalle)}</li>`;
+        })
+        .join('');
+      partes.push(`<h3>Ajustes de MAX ACFT (${totalAjustesMax})</h3>
+        <p class="dialogo__pista">En MAX ACFT solo se admite un código ICAO o una medida en metros. Si el AIP indica dos aeronaves se elige la de mayor tamaño; los textos que no cumplen la regla se omiten. Estos ajustes ya están aplicados en los datos que se importan.</p>
+        <ul class="revision-lista-simple">${items}</ul>`);
+    }
+    const notaAjustesMax =
+      totalAjustesMax === 0
+        ? ''
+        : totalAjustesMax === 1
+          ? ' Además, se ha ajustado u omitido <strong>1</strong> valor de MAX ACFT (ver detalle).'
+          : ` Además, se han ajustado u omitido <strong>${totalAjustesMax}</strong> valores de MAX ACFT (ver detalle).`;
+
+    const textoResumen = importacionInicial
+      ? `El AIP de <strong>${escaparHtml(revision.icao)}</strong> tiene <strong>${revision.standsAip}</strong> stands nuevos. Puedes editar sus datos antes de importarlos; desmarca los que no quieras importar.${notaNoDescifrables}${notaAjustesMax} Todavía no se ha modificado nada.`
+      : `El AIP de <strong>${escaparHtml(revision.icao)}</strong> tiene ${revision.standsAip} stands; hay
         ${revision.standsActuales} guardados. Se han detectado <strong>${totalCampos}</strong> campos modificados
         en ${revision.modificados.length} stands, <strong>${revision.altas.length}</strong> stands nuevos y
-        <strong>${revision.bajas.length}</strong> que desaparecen del AIP.${notaNoDescifrables} Todavía no se ha modificado nada.
-      </p>
+        <strong>${revision.bajas.length}</strong> que desaparecen del AIP.${notaNoDescifrables}${notaAjustesMax} Todavía no se ha modificado nada.`;
+
+    this.contenido.innerHTML = `
+      <p id="revision-resumen" class="dialogo__texto">${textoResumen}</p>
       <div class="revision-barra">
         <button type="button" id="revision-marcar-todo" class="boton boton--secundario">Marcar todo</button>
         <button type="button" id="revision-desmarcar-todo" class="boton boton--secundario">Desmarcar todo</button>
@@ -199,7 +260,59 @@ export class DialogoRevision {
     this.botonAplicar.disabled = marcados === 0;
   }
 
+  // Lee y valida las ediciones de un alta seleccionada. Devuelve null y muestra
+  // el error en el diálogo si algún dato no es válido.
+  private leerEdicionAlta(casilla: HTMLInputElement): EdicionStandAip | null {
+    const fila = casilla.closest<HTMLTableRowElement>('tr[data-alta]');
+    const designador = fila?.dataset['alta'] ?? casilla.value;
+    if (fila === null) {
+      this.mostrarError(`No se encontró la fila del stand ${designador}.`);
+      return null;
+    }
+    const valor = (campo: string): string =>
+      fila.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-edicion="${campo}"]`)?.value.trim() ?? '';
+
+    const maxAcft = valor('maxAcft');
+    if (maxAcft !== '' && normalizarMaxAcft(maxAcft, null).valor === '') {
+      this.mostrarError(
+        `Máx. aeronave del stand ${designador} no válido: «${maxAcft}». Escribe un código ICAO o una medida en metros.`,
+      );
+      return null;
+    }
+    const salida = valor('salida') as EdicionStandAip['salida'];
+    if (!SALIDAS.includes(salida)) {
+      this.mostrarError(`Salida no válida para el stand ${designador}.`);
+      return null;
+    }
+    const latTexto = valor('lat').replace(',', '.');
+    const lonTexto = valor('lon').replace(',', '.');
+    const lat = Number(latTexto);
+    const lon = Number(lonTexto);
+    if (latTexto === '' || !Number.isFinite(lat) || lat < -90 || lat > 90) {
+      this.mostrarError(`Latitud no válida para el stand ${designador}: debe estar entre -90 y 90.`);
+      return null;
+    }
+    if (lonTexto === '' || !Number.isFinite(lon) || lon < -180 || lon > 180) {
+      this.mostrarError(`Longitud no válida para el stand ${designador}: debe estar entre -180 y 180.`);
+      return null;
+    }
+    const incompatibilidades = valor('incompatibilidades')
+      .split(',')
+      .map((parte) => parte.trim())
+      .filter((parte) => parte !== '');
+    return {
+      designador,
+      rampa: valor('rampa'),
+      maxAcft,
+      salida,
+      incompatibilidades,
+      lat,
+      lon,
+    };
+  }
+
   private confirmar(): void {
+    this.mostrarError(null);
     const campos = new Map<string, CampoAip[]>();
     for (const casilla of this.contenido.querySelectorAll<HTMLInputElement>(
       'input[data-tipo="campo"]:checked',
@@ -209,9 +322,16 @@ export class DialogoRevision {
       if (id === '' || campo === undefined) continue;
       campos.set(id, [...(campos.get(id) ?? []), campo]);
     }
-    const altas = [
+    const casillasAltas = [
       ...this.contenido.querySelectorAll<HTMLInputElement>('input[data-tipo="alta"]:checked'),
-    ].map((casilla) => casilla.value);
+    ];
+    const altas = casillasAltas.map((casilla) => casilla.value);
+    const ediciones: EdicionStandAip[] = [];
+    for (const casilla of casillasAltas) {
+      const edicion = this.leerEdicionAlta(casilla);
+      if (edicion === null) return;
+      ediciones.push(edicion);
+    }
     const bajas = [
       ...this.contenido.querySelectorAll<HTMLInputElement>('input[data-tipo="baja"]:checked'),
     ].map((casilla) => casilla.value);
@@ -229,6 +349,7 @@ export class DialogoRevision {
       campos: [...campos.entries()].map(([id, lista]) => ({ id, campos: lista })),
       altas,
       bajas,
+      ediciones,
     });
   }
 }

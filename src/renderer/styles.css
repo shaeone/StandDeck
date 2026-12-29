@@ -1909,6 +1909,59 @@ body.redimensionando {
   cursor: pointer;
 }
 
+.revision-altas-scroll {
+  overflow-x: auto;
+}
+
+.revision-tabla--altas {
+  min-width: 920px;
+}
+
+.revision-tabla--altas th,
+.revision-tabla--altas td {
+  vertical-align: middle;
+}
+
+.revision-alta__marca {
+  width: 52px;
+  text-align: center;
+}
+
+.revision-entrada {
+  width: 100%;
+  min-width: 70px;
+  padding: 3px 5px;
+  border: 1px solid var(--borde);
+  border-radius: 5px;
+  background: #0b1322;
+  color: var(--texto);
+  font: inherit;
+  font-size: 12px;
+}
+
+.revision-entrada:focus {
+  outline: 1px solid var(--acento);
+  border-color: var(--acento);
+}
+
+.revision-entrada--corta {
+  min-width: 54px;
+}
+
+.revision-entrada--max {
+  min-width: 90px;
+  font-family: var(--fuente-mono);
+}
+
+.revision-entrada--incomp {
+  min-width: 110px;
+}
+
+.revision-entrada--coord {
+  min-width: 96px;
+  font-family: var(--fuente-mono);
+}
+
 /* Edición masiva (Fase 4) */
 .masiva {
   display: flex;

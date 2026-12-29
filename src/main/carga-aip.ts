@@ -2,12 +2,10 @@
 // parseo, comprobación de coherencia con el aeropuerto seleccionado, unión de
 // resultados, caché y primera persistencia.
 import { dialog, net } from 'electron';
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AvisoParseo, ResultadoCargaAip, Stand, StandAIP } from '../shared/types';
-import { fusionarDimensionesAipEnStands, type AircraftDatabase } from '../shared/aircraft-db';
-import { crearStandDesdeAip } from '../shared/fusion';
+import type { AvisoParseo, ResultadoCargaAip, RevisionAip } from '../shared/types';
+import { fusionarDimensionesAipEnStands } from '../shared/aircraft-db';
 import { cargarAircraftDbLocal } from './aircraft-db';
 import { comprobarIcaoDocumento, detectarIcaoEnHtml, detectarIcaoEnNombre } from '../shared/coherencia';
 import { calcularRevisionAip, hayCambios } from '../shared/diff-aip';
@@ -129,10 +127,6 @@ function lineasDeLog(
   return lineas;
 }
 
-function crearStandsDesdeAip(standsAip: readonly StandAIP[], db: AircraftDatabase | null): Stand[] {
-  return standsAip.map((standAip) => crearStandDesdeAip(standAip, randomUUID, db));
-}
-
 // Sufijo de caché para documentos múltiples: -1, -2... (sin sufijo si hay uno).
 function sufijoDocumento(total: number, indice: number): string {
   return total > 1 ? `-${indice + 1}` : '';
@@ -175,7 +169,7 @@ function parsearHtmlAip(
   const detectado =
     detectarIcaoEnHtml(html) ?? detectarIcaoEnNombre(nombrePista) ?? detectarIcaoEnNombre(fuente);
   comprobarIcaoDocumento(codigo, detectado);
-  return parsearAIPDetallado(html, codigo);
+  return parsearAIPDetallado(html, codigo, cargarAircraftDbLocal());
 }
 
 // Comprueba la coherencia documento ↔ aeropuerto y parsea un PDF del AIP.
@@ -185,7 +179,7 @@ async function parsearPdfAip(
   fuente: string,
   nombrePista: string,
 ): Promise<ResultadoParserPdf> {
-  const parseo = await parsearAIPDesdePdf(datos, codigo);
+  const parseo = await parsearAIPDesdePdf(datos, codigo, cargarAircraftDbLocal());
   const detectado =
     parseo.icaoDetectado ?? detectarIcaoEnNombre(nombrePista) ?? detectarIcaoEnNombre(fuente);
   comprobarIcaoDocumento(codigo, detectado);
@@ -201,12 +195,14 @@ function combinarParseados(parseados: readonly ParseadoAip[], nombres: readonly 
       stands: documento.parseo.stands,
       avisos: documento.parseo.avisos,
       noDescifrables: documento.parseo.noDescifrables,
+      maxAcftAjustes: documento.parseo.maxAcftAjustes,
     })),
   );
 }
 
 // Procesa un documento del AIP ya parseado (venga de HTML o de PDF).
-// - Primera carga (sin stands.json): crea los stands y persiste stands.json y aip-original.json.
+// - Primera carga (sin stands.json): devuelve una revisión pendiente con todos los
+//   stands como altas para que el usuario los edite y confirme la importación.
 // - Si ya hay stands.json: NO sobrescribe. Calcula la revisión de cambios (diff por
 //   campo, altas y bajas) contra el estado actual y el último aip-original.json.
 //   - Sin cambios: actualiza aip-original.json y devuelve 'sin-cambios'.
@@ -229,6 +225,23 @@ function procesarCargaAip(
             ? 'incompatibilidad condicional no descifrable omitida'
             : 'incompatibilidades condicionales no descifrables omitidas'
         }.`;
+  const totalAjustesMaxAcft = parseo.maxAcftAjustes.length;
+  const notaMaxAcft =
+    totalAjustesMaxAcft === 0
+      ? ''
+      : ` ${totalAjustesMaxAcft} ${
+          totalAjustesMaxAcft === 1
+            ? 'valor de MAX ACFT ajustado u omitido'
+            : 'valores de MAX ACFT ajustados u omitidos'
+        } (solo se admite un código ICAO o una medida en metros; con dos aeronaves se elige la mayor).`;
+  const notaMaxAcftLog =
+    totalAjustesMaxAcft === 0
+      ? []
+      : [
+          `MAX ACFT: ${totalAjustesMaxAcft} ${
+            totalAjustesMaxAcft === 1 ? 'valor ajustado u omitido' : 'valores ajustados u omitidos'
+          }; revisa los avisos del registro.`,
+        ];
 
   guardarDocumentosRaw(codigo, documentos);
 
@@ -255,6 +268,7 @@ function procesarCargaAip(
         avisos: parseo.avisos,
         errores: [],
         noDescifrables: parseo.noDescifrables,
+        maxAcftAjustes: parseo.maxAcftAjustes,
       };
     }
 
@@ -282,6 +296,7 @@ function procesarCargaAip(
       parseo.stands,
       aipPrevio,
       parseo.noDescifrables,
+      parseo.maxAcftAjustes,
     );
     if (!hayCambios(revision)) {
       // Sin cambios: el AIP nuevo pasa a ser el original de referencia.
@@ -290,12 +305,14 @@ function procesarCargaAip(
       const mensaje =
         `El AIP de ${codigo} no tiene cambios respecto a los ${existentes.length} stands guardados.` +
         notaMedidasTexto +
-        notaNoDescifrables;
+        notaNoDescifrables +
+        notaMaxAcft;
       persistencia.registrarLogParseo(
         codigo,
         lineasDeLog(cabecera, resumen, avisosLog, [
           `Recarga de AIP sin cambios (${existentes.length} stands en estado). Se actualiza aip-original.json.`,
           ...notaMedidas,
+          ...notaMaxAcftLog,
         ]),
       );
       return {
@@ -308,6 +325,7 @@ function procesarCargaAip(
         errores: [],
         avisosMedidas,
         noDescifrables: parseo.noDescifrables,
+        maxAcftAjustes: parseo.maxAcftAjustes,
       };
     }
 
@@ -317,9 +335,10 @@ function procesarCargaAip(
     const mensaje =
       `El AIP de ${codigo} tiene cambios: ${camposCambiados} campos en ${revision.modificados.length} stands, ` +
       `${revision.altas.length} nuevos y ${revision.bajas.length} desaparecidos. ` +
-      'Revisa y elige qué aplicar; el resto de datos AIP todavía no se ha modificado.' +
+      'Revisa y elige qué aplicar (o edita los stands nuevos antes de importarlos); el resto de datos AIP todavía no se ha modificado.' +
       notaMedidasTexto +
-      notaNoDescifrables;
+      notaNoDescifrables +
+      notaMaxAcft;
     persistencia.registrarLogParseo(
       codigo,
       lineasDeLog(cabecera, resumen, avisosLog, [
@@ -330,6 +349,7 @@ function procesarCargaAip(
           ? `Documento guardado en ${rutasPendientes[0]}.`
           : `Documentos guardados en ${rutasPendientes.join(', ')}.`,
         ...notaMedidas,
+        ...notaMaxAcftLog,
       ]),
     );
     return {
@@ -344,6 +364,7 @@ function procesarCargaAip(
       revision,
       avisosMedidas,
       noDescifrables: parseo.noDescifrables,
+      maxAcftAjustes: parseo.maxAcftAjustes,
     };
   }
 
@@ -364,43 +385,52 @@ function procesarCargaAip(
       avisos: parseo.avisos,
       errores: [],
       noDescifrables: parseo.noDescifrables,
+      maxAcftAjustes: parseo.maxAcftAjustes,
     };
   }
 
-  // Primera carga: stands completos con defaults GRPlugin y origen 'aip'.
-  const stands = crearStandsDesdeAip(parseo.stands, cargarAircraftDbLocal());
-  const habiaAipOriginal = persistencia.cargarAipOriginal(codigo) !== null;
-  persistencia.guardarAipOriginal(codigo, parseo.stands);
-  try {
-    persistencia.guardarStands(codigo, stands, 'Carga inicial del AIP');
-  } catch (error) {
-    // Si no se pudo guardar stands.json, no se deja un aip-original nuevo huérfano.
-    if (!habiaAipOriginal) {
-      try {
-        persistencia.eliminarAipOriginal(codigo);
-      } catch {
-        // Limpieza de mejor esfuerzo.
-      }
-    }
-    throw error;
-  }
-
-  const mensaje = `${resumen.stands} stands parseados, ${resumen.avisos} warnings, 0 errores${notaNoDescifrables}`;
+  // Primera carga: todos los stands se presentan como altas en el resumen de la
+  // importación para que el usuario pueda editarlos antes de confirmar.
+  const rutasPendientes = guardarDocumentosPendientes(codigo, documentos);
+  const revision: RevisionAip = {
+    icao: codigo,
+    standsAip: parseo.stands.length,
+    standsActuales: 0,
+    modificados: [],
+    altas: parseo.stands,
+    bajas: [],
+    omitidos: 0,
+    noDescifrables: [...parseo.noDescifrables],
+    maxAcftAjustes: [...parseo.maxAcftAjustes],
+  };
+  const idRevision = registrarRevisionAip(revision, parseo.stands);
+  const mensaje =
+    `El AIP de ${codigo} tiene ${parseo.stands.length} stands nuevos. Revisa y edita los datos antes de importarlos; ` +
+    'todavía no se ha modificado nada.' +
+    notaNoDescifrables +
+    notaMaxAcft;
   persistencia.registrarLogParseo(
     codigo,
     lineasDeLog(cabecera, resumen, parseo.avisos, [
-      'Primera carga: se guardan stands.json y aip-original.json.',
+      `Importación inicial pendiente de revisión (${parseo.stands.length} stands nuevos). No se modifica stands.json todavía.${notaNoDescifrables}`,
+      rutasPendientes.length === 1
+        ? `Documento guardado en ${rutasPendientes[0]}.`
+        : `Documentos guardados en ${rutasPendientes.join(', ')}.`,
+      ...notaMaxAcftLog,
     ]),
   );
   return {
     icao: codigo,
-    estado: 'cargada',
+    estado: 'revision-pendiente',
     mensaje,
-    stands,
+    stands: [],
     resumen,
     avisos: parseo.avisos,
     errores: [],
+    idRevision,
+    revision,
     noDescifrables: parseo.noDescifrables,
+    maxAcftAjustes: parseo.maxAcftAjustes,
   };
 }
 

@@ -24,6 +24,7 @@ import {
   type ResultadoParseoAircraft,
   type VersionInfo,
 } from '../shared/aircraft-db';
+import { completarAeronavesConHelicopteros } from '../shared/helicopteros';
 import { escribirJsonAtomico, registrarEventoAircraftDb, rutaRaizDatos } from './persistencia';
 
 const URL_PAGINA_FAA = 'https://www.faa.gov/airports/engineering/aircraft_char_database';
@@ -129,7 +130,9 @@ export function cargarAircraftDbLocal(): AircraftDatabase | null {
     if (!esBaseDatosAircraft(datos)) {
       throw new Error('el fichero no contiene una base de datos de aeronaves válida');
     }
-    cacheDb = datos;
+    // La base de la FAA no trae helicópteros: se añade el suplemento al cargar,
+    // también para las bases locales guardadas antes de existir el suplemento.
+    cacheDb = completarAeronavesConHelicopteros(datos);
     return cacheDb;
   } catch (error) {
     cacheDb = null;
@@ -284,7 +287,10 @@ export async function descargarYParsearFAA(): Promise<{
       for (const aviso of resultado.avisos) {
         registrarEventoAircraftDb({ evento: 'warning', mensaje: aviso });
       }
-      return { db: resultado.db, version };
+      // Se fusionan los helicópteros para que cada actualización de la FAA los
+      // conserve en la base guardada.
+      const db = completarAeronavesConHelicopteros(resultado.db) ?? resultado.db;
+      return { db, version };
     } catch (error) {
       errores.push(`${url}: ${mensajeDeError(error)}`);
     }

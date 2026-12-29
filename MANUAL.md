@@ -25,7 +25,9 @@ GRPlugin (Ground Radar Plugin de EuroScope).
   guarda sus datos en la carpeta `Datos` junto al ejecutable.
 - Descarga y mantiene al día la base de características de aeronaves de la FAA
   (FAA Aircraft Characteristics Database), que se usa para calcular las medidas
-  de ancho, largo y alto.
+  de ancho, largo y alto. La app añade además un suplemento de helicópteros (la
+  base de la FAA solo trae aviones): la tabla de la FAA AC 150/5390-2D y los
+  modelos H160 y H175.
 
 La aplicación no tiene servidor propio ni telemetría. Solo se conecta a
 internet para cargar el AIP desde URL, descargar las teselas de OpenStreetMap y
@@ -152,7 +154,8 @@ De arriba abajo:
 1. Elige el aeropuerto en el selector. Si aún no existe, pulsa **Añadir
    aeropuerto…** o escribe su ICAO en el diálogo de **Cargar AIP**: al cargarlo
    se crea el aeropuerto.
-2. Carga su AIP (URL o archivo). En la primera carga se crean los stands.
+2. Carga su AIP (URL o archivo). En la primera carga se abre el **Resumen de
+   la importación** para revisar y editar los stands antes de importarlos.
 3. Importa `GRpluginStands.txt` si ya tienes datos de GRPlugin para ese
    aeropuerto y elige la estrategia de fusión.
 4. Revisa la tabla y el mapa; usa filtros y el buscador para encontrar stands.
@@ -205,9 +208,13 @@ En ambos casos:
 
 ### Primera carga
 
-Si el aeropuerto no tiene `stands.json`, se crean los stands con los campos del
-AIP y los valores por defecto de GRPlugin. Se guardan `stands.json` y
-`aip-original.json`.
+Si el aeropuerto no tiene `stands.json`, no se guarda directamente: se abre el
+**Resumen de la importación** con todos los stands como altas. Cada fila permite
+editar la rampa, el máx. aeronave (solo código ICAO o medida en metros), la
+salida, las incompatibilidades y las coordenadas, y desmarcar los stands que no
+quieras importar. Al pulsar **Importar seleccionados** se crean los stands con
+los datos editados y los valores por defecto de GRPlugin, y se guardan
+`stands.json` y `aip-original.json`. **Cancelar** (o Esc) no importa nada.
 
 El parser deduce además:
 
@@ -217,6 +224,11 @@ El parser deduce además:
 - Ancho, largo y alto (`WINGSPAN`, `LENGTH`, `HEIGHT`) a partir de los metros
   explícitos del AIP o, si no los hay, de la base FAA para los códigos de
   `MAX ACFT`.
+- En `MAX ACFT` solo se admite un código ICAO o una medida en metros. Se quitan
+  las notas entre paréntesis y, si hay dos aeronaves (`B744/A346`), se elige la
+  de mayor tamaño según la base FAA; el resto de textos se omiten. Los ajustes
+  se avisan en el registro, en el resumen de la importación y en el log de
+  parseo.
 
 ### Recarga y revisión de cambios
 
@@ -230,6 +242,10 @@ nada directamente**:
 - Si el AIP trae **incompatibilidades condicionales no descifrables**, se
   omiten y el diálogo las muestra como «no legible o descifrable», con el stand
   y el texto original. Solo se importan los designadores que sí se pueden leer.
+- Los **ajustes de MAX ACFT** (valores omitidos o elección de la aeronave mayor)
+  se listan en el diálogo y se resumen en la cabecera.
+- Los **stands nuevos** aparecen en una tabla editable: puedes cambiar rampa,
+  máx. aeronave, salida, incompatibilidades y coordenadas antes de importarlos.
 - Se abre el diálogo de revisión. Cada fila muestra el valor actual de la app y
   el valor del AIP nuevo, con etiquetas «App» y «AIP».
 - Si un campo lo habías editado tú, aparece como **conflicto**: la casilla llega
@@ -405,6 +421,18 @@ y el modo masivo se mantienen tras aplicar.
   de aeronaves** (o **Descargar base de aeronaves** si no hay base local).
 - La base se usa para el buscador de **Máx. aeronave** y para calcular
   `WINGSPAN`, `LENGTH` y `HEIGHT` cuando el AIP no da metros explícitos.
+- La base de la FAA no incluye helicópteros. La app añade un suplemento de 67
+  códigos ICAO: 64 modelos de la tabla «Helicopter Data» de la FAA AC
+  150/5390-2D (diámetro del rotor, largo, alto, MTOW y WTC), los modernos H160
+  y H175 (EC75) y el Westland WG30 (WG30: rotor 13,31 m, largo 15,91 m, alto
+  4,74 m, MTOW 5.818 kg). Se fusiona al cargar la base local y después de cada
+  actualización de la FAA, sin pisar los datos de la FAA; las bases locales
+  antiguas también reciben los helicópteros sin volver a descargar.
+- En `MAX ACFT` solo se importa un código ICAO o una medida en metros. Se
+  aceptan códigos con guion y alias habituales (`EC-145`, `H145` o `UH-72` →
+  `EC45`; `S-70` o `UH-60` → `H60`; `A-109` o `AW109` → `A109`; `AW139` →
+  `A139`; `AW101` o `EH101` → `EH10`). Si el AIP da dos aeronaves, se elige la
+  de mayor tamaño según la base; el resto de textos se omite con aviso.
 - Rellenar automáticamente el `WTC` de los stands con esta base está previsto
   para una fase posterior; mientras tanto se puede editar a mano.
 

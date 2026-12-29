@@ -185,6 +185,30 @@ export interface IncompatibilidadNoDescifrable {
   texto: string;
 }
 
+// Motivo por el que el parser ajusta u omite un valor de MAX ACFT.
+export type MotivoAjusteMaxAcft = 'omitido' | 'aeronave-mayor' | 'texto-ignorado';
+
+// Ajuste u omisión de MAX ACFT en el AIP: solo se admite un código ICAO o una
+// medida en metros; con dos aeronaves se elige la de mayor tamaño.
+export interface AjusteMaxAcft {
+  designador: string;
+  texto: string; // valor original del AIP
+  resultado: string; // valor que se importa ('' si se omite)
+  motivo: MotivoAjusteMaxAcft;
+  detalle: string;
+}
+
+// Datos editables de un stand nuevo antes de importarlo desde el resumen.
+export interface EdicionStandAip {
+  designador: string; // designador del alta en el AIP
+  rampa: string;
+  maxAcft: string;
+  salida: Salida;
+  incompatibilidades: string[];
+  lat: number;
+  lon: number;
+}
+
 export interface ResultadoCargaAip {
   icao: string;
   estado: EstadoCargaAip;
@@ -195,6 +219,8 @@ export interface ResultadoCargaAip {
   errores: AvisoParseo[];
   // Incompatibilidades condicionales omitidas por no poder descifrarse.
   noDescifrables?: IncompatibilidadNoDescifrable[];
+  // Ajustes y omisiones de MAX ACFT aplicados durante el parseo.
+  maxAcftAjustes?: AjusteMaxAcft[];
   // Solo en 'revision-pendiente' con cambios: revisión a mostrar y su identificador.
   idRevision?: string;
   revision?: RevisionAip;
@@ -235,6 +261,8 @@ export interface RevisionAip {
   omitidos: number; // eliminados en la app que siguen en el AIP: no se re-añaden
   // Incompatibilidades condicionales que no se pueden descifrar: se omiten y se avisan.
   noDescifrables: IncompatibilidadNoDescifrable[];
+  // Ajustes y omisiones de MAX ACFT en el AIP nuevo.
+  maxAcftAjustes: AjusteMaxAcft[];
 }
 
 // Cambios marcados para aplicar por el usuario.
@@ -242,6 +270,8 @@ export interface SeleccionRevisionAip {
   campos: Array<{ id: string; campos: CampoAip[] }>;
   altas: string[]; // designadores
   bajas: string[]; // ids
+  // Ediciones de los stands nuevos antes de importarlos.
+  ediciones?: EdicionStandAip[];
 }
 
 export interface ResultadoRevision {
@@ -261,6 +291,7 @@ export interface ResumenCambiosAip {
   bajas: number;
   omitidos: number;
   noDescifrables: number; // incompatibilidades condicionales omitidas
+  maxAcftAjustes: number; // ajustes u omisiones de MAX ACFT
 }
 
 // Estado de la comprobación del AIP de un aeropuerto sin modificar sus datos.

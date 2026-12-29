@@ -3,6 +3,7 @@
 //   el último AIP guardado (aip-original.json).
 // - aplicarSeleccionRevisionAip: aplica solo los campos, altas y bajas marcados.
 import type {
+  AjusteMaxAcft,
   CampoAip,
   IncompatibilidadNoDescifrable,
   ResumenCambiosAip,
@@ -84,6 +85,7 @@ export function calcularRevisionAip(
   aipNuevo: readonly StandAIP[],
   aipPrevio: readonly StandAIP[] | null,
   noDescifrables: readonly IncompatibilidadNoDescifrable[] = [],
+  maxAcftAjustes: readonly AjusteMaxAcft[] = [],
 ): RevisionAip {
   const actualesPorClave = new Map(actuales.map((stand) => [claveDesignador(stand.designador), stand]));
   const previosPorClave = new Map((aipPrevio ?? []).map((aip) => [claveDesignador(aip.designador), aip]));
@@ -140,6 +142,7 @@ export function calcularRevisionAip(
     bajas,
     omitidos,
     noDescifrables: noDescifrables.map((entrada) => ({ ...entrada })),
+    maxAcftAjustes: maxAcftAjustes.map((entrada) => ({ ...entrada })),
   };
 }
 
@@ -162,6 +165,7 @@ export function resumirRevisionAip(revision: RevisionAip): ResumenCambiosAip {
     bajas: revision.bajas.length,
     omitidos: revision.omitidos,
     noDescifrables: revision.noDescifrables.length,
+    maxAcftAjustes: revision.maxAcftAjustes.length,
   };
 }
 

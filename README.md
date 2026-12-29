@@ -74,6 +74,9 @@ npm run dist:linux # AppImage y deb de Linux (x64; requiere Linux)
 - **Revisión de cambios al recargar el AIP**: si el aeropuerto ya tiene stands,
   la carga del AIP no sobrescribe nada: calcula un diff y muestra un diálogo para
   elegir qué aplicar (ver «Revisión de cambios del AIP»).
+- **Resumen de la importación**: la primera carga de un AIP tampoco guarda
+  directamente: abre un resumen con todos los stands como altas, permite editar
+  sus datos y solo importa los seleccionados al confirmar.
 - **Carpeta de exportación y barra de herramientas**: no hay carpeta de
   exportación por defecto. La primera vez que se pulsa «Exportar GRPlugin» se
   pide elegir una carpeta; la elección se guarda en `data/configuracion.json` y
@@ -137,8 +140,9 @@ npm run dist:linux # AppImage y deb de Linux (x64; requiere Linux)
 
 ### Carga de AIP y coherencia
 
-- Si el aeropuerto no tiene `stands.json`, la carga crea los stands con los
-  valores por defecto y guarda `stands.json` y `aip-original.json`.
+- Si el aeropuerto no tiene `stands.json`, la carga abre el **Resumen de la
+  importación** con todos los stands como altas editables; al confirmar se
+  guardan `stands.json` y `aip-original.json`.
 - Si ya existe `stands.json`, la carga **no sobrescribe nada**: calcula la
   revisión de cambios (ver más abajo) usando el conjunto unido de todos los
   archivos. Si no hay cambios actualiza `aip-original.json`; si los hay guarda
@@ -389,9 +393,15 @@ pulsar «Aplicar a 10 stands seleccionados» deja 10 stands con `USE=H` en
 
 Al añadir un stand desde el AIP (primera carga o alta en una revisión):
 
-- **Máx. aeronave**: se guarda el valor de la columna `MAX ACFT` / `MAX_ACFT`
-  tal cual (códigos ICAO, combinaciones como `B744/A346` o valores en metros
-  como `30 m (4)` o `D = 23 m`).
+- **Máx. aeronave**: en `MAX ACFT` / `MAX_ACFT` solo se admite un **código
+  ICAO** o una **medida en metros**. Se quitan las notas entre paréntesis
+  (`30 m (4)` → `30 m`, `D = 23 m` → `23 m`, `EC-145 (4)` → `EC45`). Si el AIP
+  da dos aeronaves (`B744/A346`, `B748/A388`, `B763/B412`, `E145, E45X`…) se
+  elige la de **mayor tamaño** según la base FAA (envergadura, largo, alto y
+  MTOW); si la base no tiene los códigos, se conserva el primero. Cualquier
+  otro texto (`(2)`, `HEL MAX LEN 19.50 m`, palabras o notas) se **omite**.
+  Los ajustes se avisan en el registro, en `logs/{ICAO}-parseo.log`, en el
+  resumen de la importación/revisión y en la comprobación masiva del AIP.
 - **Ancho, largo y alto del AIP**: se escriben en los campos GRPlugin
   `wingspanMax`, `lengthMax` y `heightMax` del stand. Si el AIP da metros
   explícitos se guardan en `aipOriginal.wingspanM`, `aipOriginal.lengthM` y
@@ -400,13 +410,15 @@ Al añadir un stand desde el AIP (primera carga o alta en una revisión):
     `MAX WINGSPAN`, `MAX DIM`, `ENVERGADURA MAX` o `D = … m` en las
     observaciones.
   - **Largo**: `MAX LEN`, `MAX LENGTH`, `LONGITUD MAX`, `LONITUD MAX` o `LARGO`
-    en las observaciones o en `MAX ACFT`.
+    en las observaciones.
   - **Alto**: `MAX HEIGHT`, `MAX HGT`, `ALTURA MAX` o `ALTO` en las
-    observaciones o en `MAX ACFT`.
+    observaciones.
   Si una medida no viene en metros, se busca el máximo en la base FAA para
   todos los códigos ICAO de `MAX ACFT`: envergadura mayor entre todos los
-  códigos y entre con y sin winglets, longitud y altura de cola. El resultado
-  se guarda sin redondear; el redondeo al alza se aplica al exportar.
+  códigos y entre con y sin winglets, longitud y altura de cola. Se aceptan
+  códigos con guion y alias (`EC-145` → `EC45`, `S-70` → `H60`, `A-109` →
+  `A109`). El resultado se guarda sin redondear; el redondeo al alza se aplica
+  al exportar.
 - **USE desde las observaciones**: si el texto del stand contiene `HEL`,
   `HELICÓPTERO(S)` o `HELICOPTER(S)` se pone `H`; `GA`, `AVIACIÓN GENERAL` o
   `GENERAL AVIATION` → `P`. También se reconocen otros usos de la guía:
@@ -414,7 +426,7 @@ Al añadir un stand desde el AIP (primera carga o alta en una revisión):
   `CARGA`/`CARGO` → `C`, aviación de negocios/corporativa → `B`, aviación
   comercial/airlines → `A` y cisternas/tankers → `T`. Si no aparece ninguno, el
   `USE` queda vacío (todas las categorías). El texto se busca en las
-  observaciones completas y en `MAX ACFT` (p. ej. `HEL MAX LEN 19.50 m` → `H`).
+  observaciones completas y en el `MAX ACFT` válido.
 - **Columnas de observaciones**: los parsers HTML y PDF reconocen `OBSERVACIONES`,
   `REMARKS` y `RMK` como cabecera de observaciones.
 
@@ -536,6 +548,18 @@ todos los aeropuertos con stands guardados (del catálogo o importados):
 - La comprobación deja constancia en `logs/{ICAO}-parseo.log` de los
   aeropuertos con cambios, sin cambios o error; no toca los datos.
 
+### Resumen de la importación inicial
+
+La primera carga de un AIP (sin `stands.json`) no guarda directamente: abre el
+**Resumen de la importación** con todos los stands como altas. Cada fila del
+resumen permite editar `rampa`, `máx. aeronave` (solo código ICAO o medida en
+metros), `salida`, `incompatibilidades`, `lat` y `lon`, y desmarcar los stands
+que no se quieran importar. Al pulsar **Importar seleccionados** se guardan
+`stands.json` y `aip-original.json` con los datos editados, se borra el
+pendiente de la caché y se actualiza el aeropuerto. **Cancelar** no importa
+nada. Los ajustes de `MAX ACFT` y las incompatibilidades no descifrables se
+muestran en el mismo resumen.
+
 ### Revisión de cambios del AIP (Fase 3.5)
 
 Al recargar el AIP de un aeropuerto que ya tiene `stands.json` se compara el
@@ -552,7 +576,9 @@ se resalta y la casilla llega sin marcar para no pisar la edición.
     tocan, salvo las medidas comunes de ancho, largo y alto, que se actualizan con
     el valor mayor y aviso de diferencia (ver «Medidas comunes AIP y GRPlugin»).
 - **Nuevos en el AIP**: stands que no existían en el estado ni en el AIP anterior.
-  Si se marcan se añaden con los valores GRPlugin por defecto.
+  Se muestran en una tabla editable (`rampa`, `máx. aeronave`, `salida`,
+  `incompatibilidades`, `lat` y `lon`); si se marcan se añaden con los valores
+  editados y los valores GRPlugin por defecto.
 - **Desaparecen del AIP**: stands con `origen` `aip` o `mixto` que ya no están en
   el documento. Si se marcan se eliminan; si no, se conservan. Los stands que
   solo vienen de GRPlugin nunca se proponen como baja.
@@ -563,11 +589,16 @@ se resalta y la casilla llega sin marcar para no pisar la edición.
   el diálogo las lista con el stand y el texto original marcadas como «no
   legible o descifrable», sin casilla. Solo se importan los stands que sí se
   pueden leer.
+- **Ajustes de MAX ACFT**: el diálogo lista los valores de `MAX ACFT` que se
+  han omitido o normalizado (por ejemplo `B744/A346` → aeronave mayor o
+  `(2)` → omitido) y el resumen indica cuántos hay. Solo se admite un código
+  ICAO o una medida en metros; con dos aeronaves se elige la mayor.
 
 El diálogo muestra una fila por stand; cada cambio indica el valor actual de la
 app y el del AIP nuevo con etiquetas «App» y «AIP» (prevalece el AIP). Permite
-marcar/desmarcar cada cambio, «Marcar todo» y «Desmarcar todo», y muestra cuántos
-cambios hay marcados. «Aplicar seleccionados» guarda
+marcar/desmarcar cada cambio y editar los datos de los stands nuevos antes de
+importarlos, «Marcar todo» y «Desmarcar todo», y muestra cuántos cambios hay
+marcados. «Aplicar seleccionados» guarda
 `stands.json` y `aip-original.json` (el `aipOriginal` de cada stand pasa a ser
 el del AIP nuevo), borra el pendiente de la caché y escribe una línea JSONL en
 `logs/cambios.log` con los campos aplicados, altas, bajas y descartados. Si la
@@ -675,6 +706,25 @@ la FAA en su Aircraft Characteristics Database (dominio público):
   versión actual de la FAA, `B738` queda con `wingspanM = 34.32` (112,6 ft sin
   winglets), `wingspanWithWingletsM = 35.78` (117,4 ft con winglets),
   `lengthM = 39.47`, `wtcIcao = M` y `mtowKg = 79016`.
+- **Helicópteros (suplemento)**: la ACD de la FAA no incluye helicópteros (solo
+  ala fija, anfibios y el tiltrotor V-22). Para cubrirlos, `src/shared/helicopteros.ts`
+  añade 67 códigos ICAO: 64 de la tabla pública «Helicopter Data» de la FAA
+  (AC 150/5390-2D «Heliport Design», 5-ene-2023, y `Heliport-Dimensions-Tool_3.xlsx`)
+  más tres modelos adicionales: H160 y H175/EC75 (datos de EASA y Airbus) y
+  Westland WG30 (datos del fabricante e ICAO). De la
+  tabla FAA se toman el diámetro del rotor como `wingspanM`, el largo total como
+  `lengthM`, el alto total como `tailHeightM` y el MTOW lb→kg; `wtcIcao` se deduce
+  del MTOW (L ≤ 7000 kg, M < 136000 kg) y `wtcFaa` de la clase de peso de la FAA
+  (Small ≤ 41000 lb, Large por encima); `approachSpeedKt` queda `null`. Cuando un
+  designador ICAO agrupa varios modelos de la tabla (A109, A119, B06, H500, H269,
+  entre otros) se conserva el mayor valor de cada medida. El V-22 no se duplica
+  porque ya está en la ACD. El suplemento se fusiona con
+  `completarAeronavesConHelicopteros` al cargar la base local (también las bases
+  antiguas sin redescargar) y después de cada descarga o actualización de la FAA,
+  sin pisar los códigos que ya existan; con la base de la FAA actual (388 aviones)
+  la barra muestra 455 aeronaves. Para el AIP se aceptan códigos con guion y alias
+  (`EC-145`/`H145`/`UH-72` → `EC45`, `S-70`/`UH-60` → `H60`, `A-109`/`AW109` →
+  `A109`, `AW139` → `A139`, `AW101`/`EH101` → `EH10`, etc.).
 - **Almacenamiento**: `data/aircraft-db.json` y `data/aircraft-db.version.json`
   (fecha `Last updated` de la FAA, URL, `ETag` y `Last-Modified`), con escritura
   atómica (`*.tmp` + `rename`). La base se mantiene en memoria en el proceso
@@ -694,7 +744,8 @@ la FAA en su Aircraft Characteristics Database (dominio público):
   anota el aviso en `logs/aircraft-db.log`.
 - **Barra de herramientas**: debajo de las acciones de la cabecera, la barra
   `Base de aeronaves FAA` muestra la fecha de la versión y el número de
-  aeronaves de la base local (`07/01/2025 · 388 aeronaves`), o «Sin base
+  aeronaves de la base local (`07/01/2025 · 455 aeronaves`: 388 de la FAA y 67
+  helicópteros del suplemento), o «Sin base
   local». La insignia refleja el estado: «Descargando…» mientras llega la base
   inicial, «Comprobando…», «Al día», «Nueva versión disponible» (con la fecha
   FAA en el título), «Actualizada», «Sin conexión» si falla la comprobación o
@@ -998,7 +1049,9 @@ Los tests se ajustaron a la API vigente y siguen pasando (172 tests).
   `MAX SPAN`/`MAX LEN`/`MAX HEIGHT`), medidas FAA con y sin winglets, combinación
   por el valor mayor con avisos de diferencia, búsqueda por ICAO/nombre y
   preparación de stands para exportar con redondeo al alza (AIP, FAA, edición
-  manual, GRPlugin y sin base) y resumen de la base local (registros y fecha FAA).
+  manual, GRPlugin y sin base), resumen de la base local (registros y fecha FAA),
+  suplemento de helicópteros (67 códigos, medidas, WTC y fusión sin pisar la
+  ACD) y alias con guion (`EC-145`, `H-145`, `S-70`, `A-109`, `AW-139`).
 
 Fixtures en `tests/fixtures/`: `LEPA-pdc-1.html`, `LEBB-pdc-2.html`,
 `aip-ejemplo.html`, `LEMD-pdc-1.pdf` y `LEMD-pdc-2.pdf` (documentos reales del
@@ -1134,6 +1187,7 @@ src/
     tema-mapa.ts        tema del mapa y leyenda dinámica
     aeropuertos.ts      catálogo de aeropuertos del selector con su FIR (LECB, LECM, GCCC)
     aircraft-db.ts      modelo FAA de aeronaves, parser de filas, conversiones, versiones, USE y medidas comunes AIP/GRPlugin (ancho, largo, alto) con redondeo al exportar
+    helicopteros.ts     suplemento de helicópteros (tabla FAA AC 150/5390-2D, H160 y H175) y fusión con la base FAA
   types/
     pdfjs-dist-legacy.d.ts  tipos mínimos de pdfjs-dist
     globals.d.ts        declaración de __VERSION_APP__ inyectada al compilar

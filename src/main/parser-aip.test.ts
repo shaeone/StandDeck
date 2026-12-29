@@ -10,9 +10,39 @@ import {
   interpretarSalida,
   parsearAIPDetallado,
 } from './parser-aip';
+import type { AircraftCharacteristics, AircraftDatabase } from '../shared/aircraft-db';
 
 const leerFixture = (nombre: string): string =>
   readFileSync(path.resolve(__dirname, '../../tests/fixtures', nombre), 'utf8');
+
+function avionPrueba(icaoCode: string, wingspanM: number, lengthM: number): AircraftCharacteristics {
+  return {
+    icaoCode,
+    manufacturer: 'PRUEBA',
+    model: icaoCode,
+    wingspanM,
+    wingspanWithWingletsM: null,
+    lengthM,
+    tailHeightM: null,
+    wtcIcao: null,
+    wtcFaa: null,
+    mtowKg: null,
+    approachSpeedKt: null,
+    sourceVersion: '2026-01-01',
+  };
+}
+
+// Base mínima para probar la elección de la aeronave de mayor tamaño en MAX ACFT.
+const DB_PRUEBA: AircraftDatabase = {
+  B744: avionPrueba('B744', 59.65, 70.68),
+  A346: avionPrueba('A346', 63.46, 75.35),
+  B748: avionPrueba('B748', 68.4, 76.26),
+  A388: avionPrueba('A388', 79.77, 72.73),
+  B763: avionPrueba('B763', 50.9, 54.96),
+  B412: avionPrueba('B412', 14.9, 14.1),
+  A35K: avionPrueba('A35K', 64.74, 73.58),
+  A21N: avionPrueba('A21N', 35.81, 44.5),
+};
 
 const CERCA = (actual: number, esperado: number, tolerancia = 1e-6): void => {
   assert.ok(
@@ -73,8 +103,9 @@ describe('parsearAIP con HTML de ejemplo (formato AIP con separadores)', () => {
 
 describe('parsearAIP con HTML real del AIP de ENAIRE', () => {
   it('LEPA PDC 1 (cabecera con rowspan/colspan y celdas con colspan): 164 stands', () => {
-    const resultado = parsearAIPDetallado(leerFixture('LEPA-pdc-1.html'), 'LEPA');
-    assert.equal(resultado.avisos.length, 0, JSON.stringify(resultado.avisos.slice(0, 3)));
+    const resultado = parsearAIPDetallado(leerFixture('LEPA-pdc-1.html'), 'LEPA', DB_PRUEBA);
+    // 7 MAX ACFT con dos aeronaves: se elige la de mayor tamaño y se avisa.
+    assert.equal(resultado.avisos.length, 7, JSON.stringify(resultado.avisos.slice(0, 3)));
     assert.equal(resultado.stands.length, 164);
 
     const primero = resultado.stands.find((stand) => stand.designador === '02');
@@ -95,16 +126,26 @@ describe('parsearAIP con HTML real del AIP de ENAIRE', () => {
     // impiden interpretar el código.
     const salidas = new Set(resultado.stands.map((stand) => stand.salida));
     assert.deepEqual([...salidas].sort(), ['autonoma', 'remolcada']);
-    assert.equal(resultado.stands.find((stand) => stand.maxAcft === '20 m (4)')?.salida, 'remolcada');
+    assert.equal(resultado.stands.find((stand) => stand.maxAcft === '20 m')?.salida, 'remolcada');
     // MAX ACFT en metros: se guarda también la envergadura en metros.
-    assert.equal(resultado.stands.find((stand) => stand.maxAcft === '20 m (4)')?.wingspanM, 20);
-    assert.equal(resultado.stands.find((stand) => stand.maxAcft === '30 m (4)')?.wingspanM, 30);
+    assert.equal(resultado.stands.find((stand) => stand.maxAcft === '20 m')?.wingspanM, 20);
+    assert.equal(resultado.stands.find((stand) => stand.maxAcft === '30 m')?.wingspanM, 30);
     assert.equal(resultado.stands.find((stand) => stand.maxAcft === 'A321')?.wingspanM, undefined);
+    // Con dos aeronaves se elige la de mayor tamaño según la base FAA.
+    const stand = (designador: string) => resultado.stands.find((s) => s.designador === designador);
+    assert.equal(stand('54')?.maxAcft, 'A346');
+    assert.equal(stand('118')?.maxAcft, 'A388');
+    assert.equal(stand('308')?.maxAcft, 'B763');
+    // CRJX es un código ICAO válido aunque la base no lo tenga: no se omite.
+    assert.equal(stand('123B')?.maxAcft, 'CRJX');
+    assert.equal(resultado.maxAcftAjustes.length, 7);
+    assert.ok(resultado.maxAcftAjustes.every((ajuste) => ajuste.motivo === 'aeronave-mayor'));
   });
 
   it('LEBB PDC 2 (cabecera "COOR" y celdas td en thead): extrae incompatibilidades e interpreta A/R', () => {
-    const resultado = parsearAIPDetallado(leerFixture('LEBB-pdc-2.html'), 'LEBB');
-    assert.equal(resultado.avisos.length, 0, JSON.stringify(resultado.avisos.slice(0, 3)));
+    const resultado = parsearAIPDetallado(leerFixture('LEBB-pdc-2.html'), 'LEBB', DB_PRUEBA);
+    // 16 MAX ACFT con dos códigos: se elige la de mayor tamaño y se avisa.
+    assert.equal(resultado.avisos.length, 16, JSON.stringify(resultado.avisos.slice(0, 3)));
     assert.ok(resultado.stands.length >= 30, `${resultado.stands.length} stands`);
 
     const s1 = resultado.stands.find((stand) => stand.designador === '1');
@@ -159,12 +200,23 @@ describe('parsearAIP con incompatibilidades condicionales (LECO PDC 1)', () => {
       { designador: 'H2', texto: 'con operaciones simultáneas en H1' },
       { designador: 'H3', texto: 'con aeronaves con calle de entrada a hangar escuela de vuelo' },
     ]);
-    assert.equal(resultado.avisos.length, 4);
+    // 4 incompatibilidades condicionales + 2 MAX ACFT omitidos (H1 y H2 son notas «(2)» y «(3)»).
+    assert.equal(resultado.avisos.length, 6);
     const avisos = resultado.avisos.map((aviso) => `${aviso.fila} ${aviso.mensaje}`).join('\n');
     assert.match(avisos, /5C.*no descifrable.*entrada si PRKG 4 está ocupado/);
     assert.match(avisos, /H1.*no descifrable/);
     assert.match(avisos, /H2.*no descifrable/);
     assert.match(avisos, /H3.*no descifrable/);
+    assert.match(avisos, /H1.*MAX ACFT «\(2\)».*se omite/);
+    assert.match(avisos, /H2.*MAX ACFT «\(3\)».*se omite/);
+    assert.deepEqual(
+      resultado.maxAcftAjustes.map((ajuste) => [ajuste.designador, ajuste.texto, ajuste.resultado, ajuste.motivo]),
+      [
+        ['H1', '(2)', '', 'omitido'],
+        ['H2', '(3)', '', 'omitido'],
+      ],
+    );
+    assert.equal(resultado.stands.find((stand) => stand.designador === 'H3')?.maxAcft, 'EC45');
   });
 });
 
@@ -310,16 +362,27 @@ describe('parsearAIP: aeronave máxima, USE desde HEL/GA y envergadura en metros
   const resultado = parsearAIPDetallado(html, 'LEMD');
   const stand = (designador: string) => resultado.stands.find((s) => s.designador === designador);
 
-  it('lee la columna REMARKS y extrae MAX ACFT tal cual (incluidos metros)', () => {
-    assert.equal(resultado.avisos.length, 0, JSON.stringify(resultado.avisos));
+  it('lee la columna REMARKS y extrae MAX ACFT limpio (solo metros o código ICAO)', () => {
+    // Solo el stand 07 tiene un MAX ACFT no válido (texto de longitud, no medida pura).
+    assert.equal(resultado.avisos.length, 1, JSON.stringify(resultado.avisos));
+    assert.match(resultado.avisos[0]?.mensaje ?? '', /07.*MAX ACFT.*no válido|07.*MAX ACFT «HEL MAX LEN 19\.50 m»/);
     assert.equal(resultado.stands.length, 7);
     assert.equal(stand('01')?.maxAcft, 'A320');
     assert.equal(stand('01')?.wingspanM, undefined);
     assert.equal(stand('01')?.use, undefined);
     assert.deepEqual(stand('01')?.incompatibilidades, ['02']);
-    assert.equal(stand('02')?.maxAcft, '30 m (4)');
+    assert.equal(stand('02')?.maxAcft, '30 m');
     assert.equal(stand('02')?.wingspanM, 30);
     assert.equal(stand('02')?.use, undefined);
+    assert.deepEqual(resultado.maxAcftAjustes, [
+      {
+        designador: '07',
+        texto: 'HEL MAX LEN 19.50 m',
+        resultado: '',
+        motivo: 'omitido',
+        detalle: 'sin código ICAO ni medida en metros',
+      },
+    ]);
   });
 
   it('deduce USE P de GA/AVIACIÓN GENERAL y la envergadura de MAX SPAN', () => {
@@ -330,16 +393,17 @@ describe('parsearAIP: aeronave máxima, USE desde HEL/GA y envergadura en metros
     assert.equal(stand('06')?.wingspanM, undefined);
   });
 
-  it('deduce USE H de HEL y no confunde MAX DIM con MAX LEN (extrae el largo)', () => {
+  it('deduce USE H de HEL y omite MAX ACFT con texto de longitud no válido', () => {
     assert.equal(stand('04')?.use, 'H');
     assert.equal(stand('04')?.wingspanM, undefined);
     assert.equal(stand('05')?.use, 'H');
     assert.equal(stand('05')?.wingspanM, 14);
     assert.deepEqual(stand('05')?.incompatibilidades, ['04']);
-    assert.equal(stand('07')?.maxAcft, 'HEL MAX LEN 19.50 m');
-    assert.equal(stand('07')?.use, 'H');
+    // MAX ACFT solo admite un código ICAO o una medida en metros: "HEL MAX LEN 19.50 m" se omite.
+    assert.equal(stand('07')?.maxAcft, '');
+    assert.equal(stand('07')?.use, undefined);
     assert.equal(stand('07')?.wingspanM, undefined);
-    assert.equal(stand('07')?.lengthM, 19.5);
+    assert.equal(stand('07')?.lengthM, undefined);
     assert.equal(stand('07')?.heightM, undefined);
   });
 });

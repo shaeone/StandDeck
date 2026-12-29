@@ -7,6 +7,7 @@ import {
   combinarDimensiones,
   descubrirUrlDescargaFaa,
   dimensionesAipDeStandAip,
+  esAeronaveMayorQue,
   esBaseDatosAircraft,
   esFechaIsoValida,
   fechaIsoDeCabeceraHttp,
@@ -20,6 +21,7 @@ import {
   interpretarWingspanObservaciones,
   librasAKilogramos,
   mismaVersion,
+  normalizarMaxAcft,
   normalizarVersionInfo,
   normalizarWtcIcao,
   parsearFechaActualizacionFaa,
@@ -27,6 +29,7 @@ import {
   piesAMetros,
   prepararStandsParaExportar,
   redondearMetrosAlAlza,
+  resolverCodigoAeronave,
   resumirBaseAeronaves,
   type AircraftCharacteristics,
   type AircraftDatabase,
@@ -34,6 +37,7 @@ import {
 } from './aircraft-db';
 import { crearStandDesdeAip } from './fusion';
 import { valoresGrPluginPorDefecto } from './defaults';
+import { completarAeronavesConHelicopteros, HELICOPTEROS } from './helicopteros';
 import { exportarStandsGRPlugin } from './grplugin';
 import type { Stand, StandAIP } from './types';
 
@@ -592,6 +596,91 @@ test('calcularDimensionesFaa: ancho, largo y alto máximos entre códigos y con/
   });
 });
 
+test('helicópteros: suplemento FAA y fusión sin pisar los datos de la ACD', () => {
+  assert.equal(Object.keys(HELICOPTEROS).length, 67);
+  for (const [codigo, helicoptero] of Object.entries(HELICOPTEROS)) {
+    assert.equal(helicoptero.icaoCode, codigo);
+    assert.ok((helicoptero.wingspanM ?? 0) > 0, `${codigo}: rotor`);
+    assert.ok((helicoptero.lengthM ?? 0) > 0, `${codigo}: largo`);
+    assert.ok((helicoptero.tailHeightM ?? 0) > 0, `${codigo}: alto`);
+    assert.ok((helicoptero.mtowKg ?? 0) > 0, `${codigo}: MTOW`);
+    assert.equal(helicoptero.wingspanWithWingletsM, null);
+    assert.equal(helicoptero.approachSpeedKt, null);
+  }
+  assert.equal(HELICOPTEROS['V22'], undefined); // el V-22 ya está en la ACD
+  const ec45 = HELICOPTEROS['EC45'];
+  assert.equal(ec45?.wingspanM, 11); // rotor de 36,1 ft
+  assert.equal(ec45?.lengthM, 13.01); // 42,7 ft
+  assert.equal(ec45?.tailHeightM, 3.96); // 13 ft
+  assert.equal(ec45?.mtowKg, 3585); // 7904 lb
+  assert.equal(ec45?.wtcIcao, 'L');
+  assert.equal(ec45?.wtcFaa, 'Small');
+  assert.equal(ec45?.sourceVersion, '2023-01-05');
+  assert.equal(HELICOPTEROS['A139']?.mtowKg, 6800);
+  assert.equal(HELICOPTEROS['A139']?.wtcIcao, 'L');
+  assert.equal(HELICOPTEROS['A189']?.wtcIcao, 'M');
+  assert.equal(HELICOPTEROS['H47']?.wtcFaa, 'Large');
+  assert.equal(HELICOPTEROS['H160']?.wtcIcao, 'L');
+  assert.equal(HELICOPTEROS['EC75']?.wtcIcao, 'M');
+  const wg30 = HELICOPTEROS['WG30'];
+  assert.equal(wg30?.manufacturer, 'Westland Helicopters');
+  assert.equal(wg30?.wingspanM, 13.31); // rotor principal
+  assert.equal(wg30?.lengthM, 15.91);
+  assert.equal(wg30?.tailHeightM, 4.74);
+  assert.equal(wg30?.mtowKg, 5818);
+  assert.equal(wg30?.wtcIcao, 'L');
+
+  assert.equal(completarAeronavesConHelicopteros(null), null);
+  const completa = completarAeronavesConHelicopteros(DB);
+  assert.ok(completa !== null);
+  // EC45 ya existe en la base de prueba: se conserva la entrada original.
+  assert.equal(completa['EC45']?.model, 'Eurocopter EC145');
+  assert.equal(completa['S61']?.icaoCode, 'S61');
+  assert.equal(
+    Object.keys(completa).length,
+    Object.keys(DB).length + Object.keys(HELICOPTEROS).length - 1,
+  );
+  assert.equal(DB['S61'], undefined); // no modifica la base original
+  const soloHelicopteros = completarAeronavesConHelicopteros({}) ?? {};
+  assert.deepEqual(buscarAeronavesFaa('h145', soloHelicopteros).map((a) => a.icaoCode), ['EC45']);
+  assert.deepEqual(buscarAeronavesFaa('aw139', soloHelicopteros).map((a) => a.icaoCode), ['A139']);
+  assert.deepEqual(buscarAeronavesFaa('airbus h175', soloHelicopteros).map((a) => a.icaoCode), ['EC75']);
+});
+
+test('calcularDimensionesFaa: helicópteros con guion y alias de código AIP', () => {
+  const completa = completarAeronavesConHelicopteros({}) ?? {};
+  assert.deepEqual(calcularDimensionesFaa('EC-145 (4)', completa), {
+    wingspanMax: 11,
+    lengthMax: 13.01,
+    heightMax: 3.96,
+  });
+  assert.deepEqual(calcularDimensionesFaa('H-145', completa), {
+    wingspanMax: 11,
+    lengthMax: 13.01,
+    heightMax: 3.96,
+  });
+  assert.deepEqual(calcularDimensionesFaa('S61', completa), {
+    wingspanMax: 18.9,
+    lengthMax: 22.19,
+    heightMax: 5.79,
+  });
+  assert.deepEqual(calcularDimensionesFaa('A-109', completa), {
+    wingspanMax: 11,
+    lengthMax: 13.05,
+    heightMax: 3.51,
+  });
+  assert.deepEqual(calcularDimensionesFaa('S-70', completa), {
+    wingspanMax: 16.4,
+    lengthMax: 19.75,
+    heightMax: 5.12,
+  });
+  assert.deepEqual(calcularDimensionesFaa('AW-139', completa), {
+    wingspanMax: 12.98,
+    lengthMax: 16.67,
+    heightMax: 5,
+  });
+});
+
 test('medidas comunes: el AIP explícito manda sobre FAA y combinar usa el mayor con aviso', () => {
   assert.deepEqual(dimensionesAipDeStandAip(aipMinimo('A320'), DB), {
     wingspanMax: 35.81,
@@ -732,4 +821,54 @@ test('prepararStandsParaExportar: ancho, largo y alto mayores y redondeados al a
   // Stands antiguos guardados sin wingspanM en aipOriginal: se deduce de MAX ACFT.
   const antiguo = standMinimo({ maxAcft: '30 m (4)' });
   assert.equal(prepararStandsParaExportar([antiguo], DB)[0]?.wingspanMax, 30);
+});
+
+test('resolverCodigoAeronave: alias con guion y códigos ICAO', () => {
+  assert.equal(resolverCodigoAeronave('EC-145', DB), 'EC45');
+  assert.equal(resolverCodigoAeronave('ec145', DB), 'EC45');
+  assert.equal(resolverCodigoAeronave('S-70', DB), 'H60');
+  assert.equal(resolverCodigoAeronave('A-109', DB), 'A109');
+  assert.equal(resolverCodigoAeronave('CRJX', DB), 'CRJX');
+  assert.equal(resolverCodigoAeronave('B738', null), 'B738');
+  assert.equal(resolverCodigoAeronave('HEL', DB), null);
+  assert.equal(resolverCodigoAeronave('MAX', DB), null);
+  assert.equal(resolverCodigoAeronave('19.50', DB), null);
+});
+
+test('normalizarMaxAcft: solo medida en metros o código ICAO, con notas fuera', () => {
+  assert.deepEqual(normalizarMaxAcft('30 m (4)', DB), { valor: '30 m', tipo: 'medida' });
+  assert.deepEqual(normalizarMaxAcft('30m', DB), { valor: '30 m', tipo: 'medida' });
+  assert.deepEqual(normalizarMaxAcft('D = 23 m', DB), { valor: '23 m', tipo: 'medida' });
+  assert.deepEqual(normalizarMaxAcft('HEL MAX DIM 14 m', DB), { valor: '14 m', tipo: 'medida' });
+  assert.deepEqual(normalizarMaxAcft('A320', DB), { valor: 'A320', tipo: 'icao' });
+  assert.deepEqual(normalizarMaxAcft('EC-145 (4)', DB), { valor: 'EC45', tipo: 'icao' });
+  assert.deepEqual(normalizarMaxAcft('B738 (2)', DB), { valor: 'B738', tipo: 'icao' });
+  assert.equal(normalizarMaxAcft('', DB).valor, '');
+  assert.equal(normalizarMaxAcft('–', DB).valor, '');
+
+  const omitidoNota = normalizarMaxAcft('(2)', DB);
+  assert.equal(omitidoNota.valor, '');
+  assert.equal(omitidoNota.ajuste?.motivo, 'omitido');
+  const omitidoTexto = normalizarMaxAcft('HEL MAX LEN 19.50 m', DB);
+  assert.equal(omitidoTexto.valor, '');
+  assert.equal(omitidoTexto.ajuste?.motivo, 'omitido');
+
+  // Con texto válido y basura alrededor: se conserva el código y se avisa de lo omitido.
+  const conBasura = normalizarMaxAcft('B738 SOLO', DB);
+  assert.equal(conBasura.valor, 'B738');
+  assert.equal(conBasura.ajuste?.motivo, 'texto-ignorado');
+  assert.match(conBasura.ajuste?.detalle ?? '', /SOLO/);
+});
+
+test('normalizarMaxAcft: con dos aeronaves elige la de mayor tamaño', () => {
+  assert.equal(esAeronaveMayorQue('A321', 'A320', DB), true);
+  assert.equal(esAeronaveMayorQue('A320', 'A321', DB), false);
+  assert.equal(normalizarMaxAcft('A320/A321', DB).valor, 'A321');
+  assert.equal(normalizarMaxAcft('C172/A320', DB).valor, 'A320');
+  assert.equal(normalizarMaxAcft('B738, A320', DB).valor, 'A320');
+  const conDos = normalizarMaxAcft('A320/A321', DB);
+  assert.equal(conDos.ajuste?.motivo, 'aeronave-mayor');
+  assert.match(conDos.ajuste?.detalle ?? '', /A321 \(mayor tamaño entre A320, A321\)/);
+  // Sin base de datos no se puede comparar: se conserva el primer código válido.
+  assert.equal(normalizarMaxAcft('A320/A321', null).valor, 'A320');
 });

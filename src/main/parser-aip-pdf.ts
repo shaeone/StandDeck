@@ -11,11 +11,21 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 // El worker se importa en el mismo proceso: registra globalThis.pdfjsWorker y pdfjs lo
 // usa como "fake worker" sin cargar ningún fichero externo (funciona empaquetado).
 import 'pdfjs-dist/legacy/build/pdf.worker.mjs';
-import type { AvisoParseo, IncompatibilidadNoDescifrable, StandAIP } from '../shared/types';
+import type { AjusteMaxAcft, AvisoParseo, IncompatibilidadNoDescifrable, StandAIP } from '../shared/types';
 import { parsearCoordenadaDMS } from '../shared/coords';
 import { detectarIcaoEnTexto } from '../shared/coherencia';
-import { analizarIncompatibilidades, interpretarSalida, type ResultadoParserAIP } from './parser-aip';
-import { interpretarDimensionesAip, interpretarUsoAip } from '../shared/aircraft-db';
+import {
+  analizarIncompatibilidades,
+  interpretarSalida,
+  mensajeAjusteMaxAcft,
+  type ResultadoParserAIP,
+} from './parser-aip';
+import {
+  interpretarDimensionesAip,
+  interpretarUsoAip,
+  normalizarMaxAcft,
+  type AircraftDatabase,
+} from '../shared/aircraft-db';
 
 export const ERROR_TABLA_PRKG_PDF = 'No se detectó la tabla PRKG en el PDF';
 export const ERROR_PDF_ILEGIBLE = 'No se pudo leer el PDF';
@@ -247,7 +257,11 @@ function limpiarGuion(texto: string): string {
   return /^[-–—]+$/.test(plano) ? '' : plano;
 }
 
-export async function parsearAIPDesdePdf(datos: Uint8Array, icao: string): Promise<ResultadoParserPdf> {
+export async function parsearAIPDesdePdf(
+  datos: Uint8Array,
+  icao: string,
+  db: AircraftDatabase | null = null,
+): Promise<ResultadoParserPdf> {
   if (!(datos instanceof Uint8Array) || datos.byteLength === 0) {
     throw new Error('El PDF está vacío');
   }
@@ -277,6 +291,7 @@ export async function parsearAIPDesdePdf(datos: Uint8Array, icao: string): Promi
 
   const avisos: AvisoParseo[] = [];
   const noDescifrables: IncompatibilidadNoDescifrable[] = [];
+  const maxAcftAjustes: AjusteMaxAcft[] = [];
   const filas: FilaEnCurso[] = [];
   let icaoDetectado: string | null = null;
   let cabecerasEncontradas = 0;
@@ -398,7 +413,20 @@ export async function parsearAIPDesdePdf(datos: Uint8Array, icao: string): Promi
     }
     vistos.add(clave);
     const observaciones = fila.observaciones.join('\n');
-    const maxAcft = limpiarGuion(fila.maxAcft);
+    const maxAcftBruto = limpiarGuion(fila.maxAcft);
+    const maxAcftNormalizado = normalizarMaxAcft(maxAcftBruto, db);
+    const maxAcft = maxAcftNormalizado.valor;
+    if (maxAcftNormalizado.ajuste !== undefined) {
+      const ajuste: AjusteMaxAcft = {
+        designador: fila.designador,
+        texto: maxAcftBruto,
+        resultado: maxAcft,
+        motivo: maxAcftNormalizado.ajuste.motivo,
+        detalle: maxAcftNormalizado.ajuste.detalle,
+      };
+      maxAcftAjustes.push(ajuste);
+      avisos.push({ fila: indice + 1, mensaje: mensajeAjusteMaxAcft(indice + 1, fila.designador, ajuste) });
+    }
     const analisis = analizarIncompatibilidades(observaciones, conocidos);
     for (const textoNoDescifrable of analisis.noDescifrables) {
       noDescifrables.push({ designador: fila.designador, texto: textoNoDescifrable });
@@ -428,5 +456,5 @@ export async function parsearAIPDesdePdf(datos: Uint8Array, icao: string): Promi
     stands.push(stand);
   });
 
-  return { stands, avisos, noDescifrables, icaoDetectado, paginas: totalPaginas };
+  return { stands, avisos, noDescifrables, maxAcftAjustes, icaoDetectado, paginas: totalPaginas };
 }
