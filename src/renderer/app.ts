@@ -1242,31 +1242,34 @@ class Aplicacion {
     if (this.estado.cargando) return;
     this.marcarCargando(true);
     try {
+      const aeropuertoPrevio = this.estado.aeropuerto;
       const eraImportacionInicial =
-        this.estado.aeropuerto === '' || (this.estado.stands.length === 0 && this.estado.hayDatos === false);
+        aeropuertoPrevio === '' || (this.estado.stands.length === 0 && this.estado.hayDatos === false);
       const resultado = await window.standdeck.aplicarRevisionAip(idRevision, seleccion);
       const aeropuertos = await window.standdeck.obtenerAeropuertos();
       this.rellenarSelectorAeropuertos(aeropuertos);
       if (aeropuertos.some((aeropuerto) => aeropuerto.icao === resultado.icao)) {
         this.selectorAeropuerto.value = resultado.icao;
       }
-      if (resultado.icao === this.estado.aeropuerto) {
-        if (eraImportacionInicial) {
-          this.aplicarStands(resultado.icao, resultado.stands);
-          if (resultado.stands.length > 0) this.mapa.ajustarVista();
-        } else {
-          this.aplicarCambioEnStands(resultado.stands);
-        }
-        await this.refrescarDatosAeropuerto(resultado.icao);
-        if (this.dialogoHistorial.abierto()) {
-          this.dialogoHistorial.actualizar(this.estado.historial, this.estado.movimientos);
-        }
+      // Un AIP nuevo crea el aeropuerto al aplicarlo: hay que cambiar a él para
+      // mostrar sus stands aunque antes no estuviera en el selector.
+      const cambioDeAeropuerto = resultado.icao !== aeropuertoPrevio;
+      const importacionInicial = eraImportacionInicial || cambioDeAeropuerto;
+      if (importacionInicial) {
+        this.aplicarStands(resultado.icao, resultado.stands);
+        if (resultado.stands.length > 0) this.mapa.ajustarVista();
+      } else {
+        this.aplicarCambioEnStands(resultado.stands);
+      }
+      await this.refrescarDatosAeropuerto(resultado.icao);
+      if (this.dialogoHistorial.abierto()) {
+        this.dialogoHistorial.actualizar(this.estado.historial, this.estado.movimientos);
       }
       const plural = (cantidad: number, singular: string, pluralForma: string): string =>
         `${cantidad} ${cantidad === 1 ? singular : pluralForma}`;
       const resumen = `${plural(resultado.aplicados, 'campo', 'campos')}, ${plural(resultado.altas, 'alta', 'altas')}, ${plural(resultado.bajas, 'baja', 'bajas')}`;
       const extra = resultado.descartados > 0 ? `, ${resultado.descartados} sin aplicar` : '';
-      if (eraImportacionInicial) {
+      if (importacionInicial) {
         this.registro.info(`Importación inicial del AIP de ${resultado.icao} aplicada: ${resumen}${extra}.`);
         this.toasts.mostrar(`AIP de ${resultado.icao} importado: ${resumen}`, 'exito', 6000);
       } else {
