@@ -2,6 +2,7 @@
 // La versión se lee del archivo VERSION de la raíz, se sincroniza en
 // package.json/package-lock.json y se inyecta en el código como __VERSION_APP__.
 import { build } from 'esbuild';
+import { existsSync } from 'node:fs';
 import { cp, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,6 +52,16 @@ async function main() {
   });
 
   await cp(path.join(raiz, 'src/renderer/index.html'), path.join(dist, 'renderer/index.html'));
+
+  // Datos de URL del AIP incluidas en la aplicación (no versionados en Git).
+  const datosUrls = path.join(raiz, 'datos', 'urls-aip.json');
+  if (existsSync(datosUrls)) {
+    await mkdir(path.join(dist, 'datos'), { recursive: true });
+    await cp(datosUrls, path.join(dist, 'datos', 'urls-aip.json'));
+    console.log('Datos incluidos: dist/datos/urls-aip.json');
+  } else {
+    console.warn('Aviso: no existe datos/urls-aip.json; la aplicación no tendrá URL del AIP por defecto.');
+  }
   console.log(`Build completado (versión ${version}): dist/main y dist/renderer`);
 }
 

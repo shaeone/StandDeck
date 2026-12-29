@@ -2234,8 +2234,10 @@ body.redimensionando {
 }
 
 .leyenda__selectores {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 6px;
 }
@@ -2244,6 +2246,99 @@ body.redimensionando {
   height: 24px;
   padding: 1px 6px;
   font-size: 11px;
+}
+
+/* Selector de capas de aeropuerto de OpenStreetMap */
+.capas-osm {
+  position: relative;
+}
+
+.capas-osm[hidden] {
+  display: none;
+}
+
+.capas-osm__resumen {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 1px 8px;
+  border: 1px solid var(--borde);
+  border-radius: 6px;
+  background: var(--fondo-elevado);
+  color: var(--texto);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.capas-osm__resumen::-webkit-details-marker {
+  display: none;
+}
+
+.capas-osm__resumen::after {
+  content: '▾';
+  margin-left: 5px;
+  color: var(--texto-tenue);
+  font-size: 9px;
+}
+
+.capas-osm__resumen:hover,
+.capas-osm__resumen:focus-visible {
+  background: var(--fondo-hover);
+  outline: none;
+}
+
+.capas-osm[open] .capas-osm__resumen {
+  border-color: var(--acento);
+  color: var(--acento);
+}
+
+.capas-osm__lista {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 600;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 235px;
+  padding: 8px;
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  background: var(--fondo-elevado);
+  box-shadow: var(--sombra);
+}
+
+.capas-osm__opcion {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 5px;
+  border-radius: 5px;
+  color: var(--texto);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.capas-osm__opcion:hover {
+  background: var(--fondo-hover);
+}
+
+.capas-osm__opcion input {
+  margin: 0;
+  accent-color: var(--acento);
+}
+
+.capas-osm__punto {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 2px;
 }
 
 .leyenda__items {

@@ -1,5 +1,6 @@
 // Tipos compartidos entre el proceso principal y el renderer.
 import type { AircraftDbApi } from './aircraft-db';
+import type { CapaOsmId, LimitesOsm, RespuestaCapasOsm } from './capas-osm';
 import type { Coordenada } from './coords';
 export type { Coordenada };
 
@@ -424,6 +425,7 @@ export interface Configuracion {
   carpetaExportacion: string | null; // null hasta que el usuario elige una carpeta
   carpetaGrPlugin: string | null; // última carpeta elegida al importar un GRPlugin
   carpetaAip: string | null; // última carpeta elegida al cargar un AIP desde archivo
+  capasOsm: CapaOsmId[]; // capas de aeropuerto de OpenStreetMap activas
 }
 
 // Resultado de una exportación a GRPlugin.
@@ -486,6 +488,8 @@ export interface ApiStandDeck {
   comprobarAipTodos: () => Promise<ResultadoComprobacionAipTodos>;
   obtenerConfiguracion: () => Promise<Configuracion>;
   seleccionarCarpetaExportacion: () => Promise<Configuracion | null>;
+  guardarCapasOsm: (capas: CapaOsmId[]) => Promise<Configuracion>;
+  obtenerCapasOsm: (icao: string, limites: LimitesOsm) => Promise<RespuestaCapasOsm>;
   aplicarRevisionAip: (idRevision: string, seleccion: SeleccionRevisionAip) => Promise<ResultadoRevision>;
   descartarRevisionAip: (idRevision: string) => Promise<void>;
   resetearAeropuerto: (icao: string) => Promise<void>;

@@ -23,7 +23,7 @@ funcionamiento y los detalles técnicos.
 ## Requisitos
 
 - Node.js 22 o superior y npm.
-- Conexión a internet para descargar las teselas del mapa (OpenStreetMap, Google Maps o Satélite) y el AIP. El modo oscuro del mapa se aplica con un filtro CSS sobre las teselas solo en OpenStreetMap, sin API ni claves; Google Maps y Satélite se muestran sin filtro.
+- Conexión a internet para descargar las teselas del mapa (OpenStreetMap, Google Maps o Satélite), el AIP y, si se activan, las capas de aeropuerto de OpenStreetMap (Overpass API). El modo oscuro del mapa se aplica con un filtro CSS sobre las teselas solo en OpenStreetMap, sin API ni claves; Google Maps y Satélite se muestran sin filtro.
 
 ## Puesta en marcha
 
@@ -58,7 +58,9 @@ npm run dist:linux # AppImage y deb de Linux (x64; requiere Linux)
   las dos cartas PDC de LEMD). Se aplica el parser a cada uno, se unen sus
   stands sin duplicar designadores y el conjunto se compara con lo cargado en la
   aplicación. Para URLs se valida `http`/`https`, con 30 s de tiempo máximo por
-  descarga y 25 MB de tamaño máximo por documento.
+  descarga y 25 MB de tamaño máximo por documento. En **Cargar AIP (URL)** se
+  rellenan las URL de las cartas PDC de ENAIRE del aeropuerto si no hay URL
+  guardadas (se leen del JSON de datos incluido en la aplicación).
 - **Importar GRPlugin (.txt)**: analiza el fichero, agrupa los stands por ICAO y
   pide qué aeropuertos importar y con qué estrategia (*Fusionar*, *Reemplazar*,
   *Solo añadir nuevos*). Antes de importar muestra el **listado de cambios** por
@@ -129,6 +131,17 @@ npm run dist:linux # AppImage y deb de Linux (x64; requiere Linux)
 - **Tipo de mapa**: selector en la leyenda para cambiar entre **OpenStreetMap**
   (por defecto), **Google Maps** y **Satélite**. La elección se guarda y se
   recupera al volver a abrir la aplicación.
+- **Capas de aeropuerto de OpenStreetMap**: con el mapa base OpenStreetMap
+  aparece el selector **Capas OSM** en la leyenda. Permite marcar varias capas
+  a la vez: Puestos de estacionamiento (`aeroway=parking_position`),
+  Plataformas (`apron`), Calles de rodaje (`taxiway`, `taxilane`), Pistas
+  (`runway`), Terminales (`terminal`), Puertas de embarque (`gate`), Pasarelas
+  (`jet_bridge`), Hangares (`hangar`), Torre de control (`tower`) y Puntos de
+  espera (`holding_position`). Los datos se consultan a Overpass API para el
+  recuadro del aeropuerto (con caché en memoria por sesión) y se dibujan sobre
+  las teselas, debajo de los marcadores de stand. Solo se muestran con
+  OpenStreetMap y la selección se guarda en `data/configuracion.json`
+  (`capasOsm`). Los datos son de OpenStreetMap (ODbL).
 - **Abrir carpeta de datos** y panel de registro colapsable.
 - **Listado de aeropuertos**: el selector solo muestra los aeropuertos que
   existen (añadidos a mano, con datos guardados o creados al cargar un AIP o
@@ -548,8 +561,9 @@ GRPlugin** con varios aeropuertos:
 El botón **Comprobar AIP de todos** lanza una comprobación de solo lectura de
 todos los aeropuertos con stands guardados (del catálogo o importados):
 
-- Si el aeropuerto tiene URL del AIP recordada (`data/urls-aip.json`), descarga y
-  parsea sus documentos con el mismo parser y calcula la revisión con
+- Si el aeropuerto tiene URL del AIP recordada (`data/urls-aip.json`) o es del
+  catálogo (se usan sus cartas PDC de ENAIRE), descarga y parsea sus documentos
+  con el mismo parser y calcula la revisión con
   `calcularRevisionAip`, igual que una recarga normal, pero **sin guardar nada**
   (no escribe `stands.json`, `aip-original.json` ni la caché de pendientes).
 - Cada aeropuerto queda en uno de estos estados: **Con cambios** (con el
@@ -677,9 +691,11 @@ PDC de LEMD (413 stands) se compara con el estado existente sin bajas falsas.
   No se miden solapes geométricos.
 - **Recordar URL del AIP y recargar**: al cargar el AIP desde URL se guardan las
   URL en `data/urls-aip.json` por aeropuerto. El diálogo de URL se abre con ellas
-  (también al escribir el ICAO) y **Recargar AIP** vuelve a cargarlas con un clic
-  (si no hay URL recordadas queda deshabilitado). El reset y la eliminación del
-  aeropuerto conservan estas URL.
+  (también al escribir el ICAO) y **Recargar AIP** vuelve a cargarlas con un clic.
+  Si no hay URL guardadas, se usan las cartas PDC de ENAIRE incluidas en los
+  datos de la aplicación para ese aeropuerto (36 aeropuertos; PDC 1 en todos y
+  PDC 2 en LEMD, LEVC y LEBB). Las URL guardadas tienen prioridad. El reset y la
+  eliminación del aeropuerto conservan estas URL.
 - **Restaurar originales AIP/GRPlugin**: el editor muestra los campos que
   difieren del original, agrupados por fuente (AIP y GRPlugin), con
   **Restaurar** por campo o por fuente. En la barra superior, **Restaurar
@@ -1055,6 +1071,9 @@ Los tests se ajustaron a la API vigente y siguen pasando (172 tests).
   avisos con nombre de archivo y designadores duplicados entre documentos.
 - `src/shared/urls-aip.test.ts`: separación de varias URL (líneas o espacios),
   sin duplicados, y validación http/https.
+- `src/shared/capas-osm.test.ts`: catálogo de capas de aeropuerto de OSM,
+  normalización, recuadro del aeropuerto, consulta Overpass y conversión de
+  nodos, líneas, polígonos y relaciones con huecos.
 - `src/shared/coherencia.test.ts`: detección del aeropuerto en títulos, cabeceras
   y nombres, y error si el documento es de otro aeropuerto.
 - `src/shared/salud.test.ts`: errores que bloquean la exportación, avisos,
@@ -1166,6 +1185,7 @@ src/
     preload.ts          API window.standdeck y alias window.api.aircraftDb
     persistencia.ts     carpetas, JSON atómico, configuración, caché, logs, reset y borrado
     configuracion.ts    configuración global y selección de la carpeta de exportación
+    osm.ts              capas de aeropuerto de OpenStreetMap: consulta a Overpass API y caché
     portable.ts         carpeta de datos de la versión portable (PORTABLE_EXECUTABLE_DIR)
     aircraft-db.ts      base FAA de aeronaves: descarga Excel, parser, disco, caché y versión
     diagnostico-aircraft-db.ts  diagnóstico de la base FAA y su pop-up de versión
@@ -1208,6 +1228,7 @@ src/
     coherencia.ts       aeropuerto del documento ↔ aeropuerto seleccionado
     combinar-aip.ts     unión de stands y avisos de varios documentos del AIP
     urls-aip.ts         separación y validación de las URL del AIP
+    capas-osm.ts        capas de aeropuerto de OpenStreetMap (catálogo, consulta y geometrías)
     fusion.ts           creación y fusión de stands (reglas puras)
     grplugin.ts         migración de datos guardados y exportación GRPlugin
     edicion.ts          validación de la edición individual
@@ -1233,6 +1254,7 @@ build/icon.png          icono de la aplicación (512×512) para electron-builder
 .github/workflows/empaquetar.yml  CI: portable de Windows, paquetes de macOS y Linux, y Release en tags v*
 MANUAL.md               manual de funcionamiento para el usuario final
 COMPILAR_VERSION.md     guía para compilar y publicar una nueva versión (y portabilidad)
+datos/                  (ignorada por Git) datos incluidos en la app, como urls-aip.json con las URL PDC
 tests/fixtures/         HTML y PDF reales del AIP usados por los tests
 GRPlugin/               guía de GRPlugin y ficheros de ejemplo (LECB, LECM)
 release/                salida de electron-builder (ignorada por git)

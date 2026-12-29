@@ -7,6 +7,13 @@ import type { Coordenada, Stand } from '../shared/types';
 import { ETIQUETA_SALIDA } from '../shared/defaults';
 import { designadoresIncompatibles } from '../shared/grplugin';
 import { colorTema, type TemaMapa } from '../shared/tema-mapa';
+import {
+  definicionCapaOsm,
+  etiquetaElementoOsm,
+  normalizarCapasOsm,
+  type CapaOsmId,
+  type ElementoOsmCapa,
+} from '../shared/capas-osm';
 import { escaparHtml } from './util';
 
 export interface OpcionesMapa {
@@ -61,6 +68,7 @@ const CAPAS_MAPA: Record<TipoMapa, { url: string; atribucion: string; zoomMaximo
 
 const ZOOM_CENTRADO = 16;
 const ZOOM_GEOMETRIA = 17;
+const PANE_OSM = 'osmAeropuerto';
 
 function crearIcono(
   stand: Stand,
@@ -96,6 +104,11 @@ function contenidoPopup(stand: Stand): string {
         <button type="button" class="popup-stand__eliminar" data-accion="eliminar-stand" data-id="${escaparHtml(stand.id)}">Eliminar stand</button>
       </div>
     </div>`;
+}
+
+function conTooltip<T extends L.Layer>(capa: T, texto: string): T {
+  capa.bindTooltip(escaparHtml(texto), { sticky: true, direction: 'top', opacity: 0.95 });
+  return capa;
 }
 
 function iconoGeometriaCentro(): L.DivIcon {
@@ -153,6 +166,9 @@ export class MapaStands {
   private capaBase: L.TileLayer;
   private tipoMapa: TipoMapa = 'osm';
   private readonly capa: L.LayerGroup;
+  private readonly capaOsm: L.LayerGroup;
+  private datosOsm: readonly ElementoOsmCapa[] = [];
+  private capasOsm: readonly CapaOsmId[] = [];
   private readonly marcadores = new Map<string, L.Marker>();
   private readonly stands = new Map<string, Stand>();
   private readonly seleccionados = new Set<string>();
@@ -211,11 +227,16 @@ export class MapaStands {
     });
     this.mapa = L.map(contenedor, { zoomControl: true, minZoom: 3, maxZoom: 20 });
     this.mapa.setView([40.4, -3.6], 6);
+    // Panel propio para las capas OSM: encima de las teselas y debajo de los stands.
+    this.mapa.createPane(PANE_OSM);
+    const paneOsm = this.mapa.getPane(PANE_OSM);
+    if (paneOsm !== undefined) paneOsm.style.zIndex = '350';
 
     this.aplicarClaseTipoMapa();
     this.capaBase = this.crearCapaBase(this.tipoMapa);
     this.capaBase.addTo(this.mapa);
 
+    this.capaOsm = L.layerGroup();
     this.capa = L.layerGroup().addTo(this.mapa);
     this.capaGeometriaPoligono = L.layerGroup();
     this.capaGeometriaCirculo = L.layerGroup();
@@ -441,7 +462,8 @@ export class MapaStands {
     }
   }
 
-  // Cambia el mapa base: OpenStreetMap, Google Maps o Satélite.
+  // Cambia el mapa base: OpenStreetMap, Google Maps o Satélite. Las capas de
+  // aeropuerto de OSM solo se muestran con el mapa base de OpenStreetMap.
   setTipoMapa(tipo: TipoMapa): void {
     if (tipo === this.tipoMapa) return;
     this.tipoMapa = tipo;
@@ -449,6 +471,109 @@ export class MapaStands {
     this.mapa.removeLayer(this.capaBase);
     this.capaBase = this.crearCapaBase(tipo);
     this.capaBase.addTo(this.mapa);
+    this.dibujarCapasOsm();
+  }
+
+  // Guarda qué capas de aeropuerto de OSM están activas y las redibuja.
+  setCapasOsm(capas: readonly CapaOsmId[]): void {
+    this.capasOsm = normalizarCapasOsm(capas);
+    this.dibujarCapasOsm();
+  }
+
+  // Datos OSM del aeropuerto actual (todas las capas); se filtran al dibujar.
+  setDatosOsm(elementos: readonly ElementoOsmCapa[]): void {
+    this.datosOsm = [...elementos];
+    this.dibujarCapasOsm();
+  }
+
+  limpiarCapasOsm(): void {
+    this.datosOsm = [];
+    this.capaOsm.clearLayers();
+    if (this.mapa.hasLayer(this.capaOsm)) this.mapa.removeLayer(this.capaOsm);
+  }
+
+  private dibujarCapasOsm(): void {
+    this.capaOsm.clearLayers();
+    const seleccionadas = new Set<CapaOsmId>(this.capasOsm);
+    if (this.tipoMapa !== 'osm' || seleccionadas.size === 0) {
+      if (this.mapa.hasLayer(this.capaOsm)) this.mapa.removeLayer(this.capaOsm);
+      return;
+    }
+    const prioridad = { poligono: 0, linea: 1, punto: 2 } as const;
+    const elementos = this.datosOsm
+      .filter((elemento) => seleccionadas.has(elemento.capa))
+      .sort((a, b) => prioridad[a.geometria.tipo] - prioridad[b.geometria.tipo]);
+    for (const elemento of elementos) {
+      const capa = this.crearCapaElementoOsm(elemento);
+      if (capa !== null) this.capaOsm.addLayer(capa);
+    }
+    if (!this.mapa.hasLayer(this.capaOsm)) this.capaOsm.addTo(this.mapa);
+  }
+
+  private crearCapaElementoOsm(elemento: ElementoOsmCapa): L.Layer | null {
+    const definicion = definicionCapaOsm(elemento.capa);
+    const color = definicion.color;
+    const texto = etiquetaElementoOsm(elemento);
+    const geometria = elemento.geometria;
+    if (geometria.tipo === 'punto') {
+      const radio = elemento.capa === 'estacionamiento' ? 4 : 3.5;
+      const marcador = L.circleMarker([geometria.lat, geometria.lon], {
+        pane: PANE_OSM,
+        radius: radio,
+        color: '#0f172a',
+        weight: 1,
+        opacity: 0.9,
+        fillColor: color,
+        fillOpacity: 0.95,
+      });
+      return conTooltip(marcador, texto);
+    }
+    if (geometria.tipo === 'linea') {
+      if (geometria.puntos.length < 2) return null;
+      const latlngs = geometria.puntos.map((punto) => [punto.lat, punto.lon] as [number, number]);
+      const peso =
+        elemento.capa === 'pistas'
+          ? 4
+          : elemento.capa === 'calles-rodaje'
+            ? 2
+            : elemento.capa === 'pasarelas'
+              ? 2.5
+              : 1.5;
+      const opciones: L.PolylineOptions = { pane: PANE_OSM, color, weight: peso, opacity: 0.9 };
+      if (elemento.capa === 'estacionamiento') {
+        // Los parking_position en línea terminan en el punto donde para el tren de morro.
+        opciones.dashArray = '3 3';
+        const linea = conTooltip(L.polyline(latlngs, opciones), texto);
+        const grupo = L.layerGroup([linea]);
+        const ultimo = geometria.puntos[geometria.puntos.length - 1];
+        if (ultimo !== undefined) {
+          const punta = L.circleMarker([ultimo.lat, ultimo.lon], {
+            pane: PANE_OSM,
+            radius: 3.5,
+            color: '#0f172a',
+            weight: 1,
+            fillColor: color,
+            fillOpacity: 0.95,
+          });
+          grupo.addLayer(conTooltip(punta, texto));
+        }
+        return grupo;
+      }
+      return conTooltip(L.polyline(latlngs, opciones), texto);
+    }
+    if (geometria.anillos.length === 0) return null;
+    const anillos = geometria.anillos.map((anillo) =>
+      anillo.map((punto) => [punto.lat, punto.lon] as [number, number]),
+    );
+    const poligono = L.polygon(anillos, {
+      pane: PANE_OSM,
+      color,
+      weight: 1.5,
+      opacity: 0.85,
+      fillColor: color,
+      fillOpacity: 0.16,
+    });
+    return conTooltip(poligono, texto);
   }
 
   // Cambia el campo que colorea los marcadores (salida, Schengen, prioridad, WTC o USE).

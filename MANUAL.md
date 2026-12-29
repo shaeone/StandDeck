@@ -30,7 +30,8 @@ GRPlugin (Ground Radar Plugin de EuroScope).
   modelos H160 y H175.
 
 La aplicación no tiene servidor propio ni telemetría. Solo se conecta a
-internet para cargar el AIP desde URL, descargar las teselas de OpenStreetMap y
+internet para cargar el AIP desde URL, descargar las teselas de OpenStreetMap,
+consultar Overpass API si se activan las capas de aeropuerto de OpenStreetMap y
 consultar la base de la FAA.
 
 ## 2. Instalación
@@ -122,13 +123,14 @@ De arriba abajo:
   importar un GRPlugin que lo incluya.
 - **Barra de acciones**:
   - **Cargar AIP (URL)** y **Cargar AIP (archivo)**: cargan una o varias cartas.
-  - **Recargar AIP**: vuelve a cargar las últimas URL usadas en ese aeropuerto.
+  - **Recargar AIP**: vuelve a cargar las últimas URL usadas en ese aeropuerto
+    o, si no hay, las cartas PDC de ENAIRE incluidas en la aplicación.
   - **Importar GRPlugin (.txt)**: importa un fichero de stands de GRPlugin.
   - **Exportar GRPlugin**: exporta los stands del aeropuerto.
   - **Exportar varios…**: genera un archivo único con los aeropuertos y/o FIR
     que elijas.
   - **Comprobar AIP de todos**: revisa si el AIP ha cambiado en todos los
-    aeropuertos con URL recordada, sin modificar datos.
+    aeropuertos con URL recordada o del catálogo, sin modificar datos.
   - **Salud**: errores y avisos de los datos.
   - **Modo edición masiva**: activa el rectángulo de selección en el mapa.
   - **Restaurar originales**: devuelve los valores originales del AIP o
@@ -179,6 +181,9 @@ De arriba abajo:
 3. Pega una o varias URL (una por línea). Solo se admiten `http://` y
    `https://`.
 4. Si ya hay URL recordadas para el aeropuerto, el diálogo se abre con ellas.
+   Si no las hay, se rellenan las URL de las cartas PDC publicadas por ENAIRE
+   para los aeropuertos del catálogo (LEMD, LEVC y LEBB tienen PDC 1 y PDC 2;
+   el resto tiene PDC 1). Puedes editar las URL antes de cargar.
 5. Pulsa **Cargar**. Cada descarga tiene un máximo de 30 s y 25 MB.
 
 ### Desde archivo
@@ -317,6 +322,15 @@ Detalles importantes:
   se guarda y se recupera al volver a abrir la aplicación. El filtro oscuro de
   las teselas solo se aplica con OpenStreetMap; Google Maps y Satélite se ven
   con sus colores originales.
+- **Capas de aeropuerto de OpenStreetMap**: cuando el mapa base es
+  **OpenStreetMap** aparece el selector **Capas OSM** junto a los selectores de
+  la leyenda. Al abrirlo se pueden marcar varias capas: Puestos de
+  estacionamiento (`parking_position`), Plataformas, Calles de rodaje, Pistas,
+  Terminales, Puertas de embarque, Pasarelas, Hangares, Torre de control y
+  Puntos de espera. Las capas marcadas se dibujan sobre el mapa y se recuerdan
+  al volver a abrir la aplicación (`capasOsm` en `data/configuracion.json`).
+  Solo se muestran con OpenStreetMap. Los datos se piden a Overpass API para la
+  zona del aeropuerto y son de OpenStreetMap (ODbL).
 - **Selección**: clic normal selecciona uno; `Ctrl/Cmd` + clic añade o quita;
   `Mayús` + clic en la lista selecciona el rango y `Mayús` + clic en el mapa
   añade el marcador a la selección. La selección se sincroniza entre lista y
@@ -534,12 +548,13 @@ Reglas de exportación:
 
 1. Pulsa **Comprobar AIP de todos** en la barra de acciones.
 2. La app descarga el AIP de cada aeropuerto que tiene stands guardados y URL
-   recordada, lo compara con lo guardado y **no modifica nada**.
+   recordada o del catálogo (sus cartas PDC incluidas en la aplicación), lo
+   compara con lo guardado y **no modifica nada**.
 3. El resultado muestra cada aeropuerto como **Con cambios** (con el recuento de
-   campos, altas y bajas), **Sin cambios**, **Sin URL** (carga su AIP desde URL
-   una vez para recordarla), **Sin datos** o **Error**, con el detalle. Si el
-   AIP tiene incompatibilidades condicionales no descifrables, el detalle indica
-   cuántas se omiten.
+   campos, altas y bajas), **Sin cambios**, **Sin URL** (solo en aeropuertos
+   importados sin URL recordada; carga su AIP desde URL una vez para recordarla),
+   **Sin datos** o **Error**, con el detalle. Si el AIP tiene incompatibilidades
+   condicionales no descifrables, el detalle indica cuántas se omiten.
 4. En los aeropuertos con cambios, pulsa **Revisar**: se selecciona ese
    aeropuerto y se abre su diálogo de revisión normal para aplicar o descartar
    los cambios.
@@ -619,7 +634,8 @@ ICAO. La exportación conjunta (`GRpluginStands-*.txt` y
 | Exportar no hace nada y se abre «Salud» | Hay errores que bloquean la exportación (rangos incoherentes, coordenadas, duplicados…). Corrige los que indica el panel con **Editar stand**. |
 | «No se pudo exportar… EPERM / EACCES» | La carpeta elegida no admite escritura (permisos, unidad de solo lectura, carpeta bloqueada). Cambia la carpeta en la barra de herramientas. |
 | «Exportar varios…» no exporta y muestra un error | Algún aeropuerto elegido tiene errores de salud o sus datos no se pueden leer. Selecciona el aeropuerto que indica el mensaje y revisa **Salud**. |
-| «Comprobar AIP de todos» muestra «Sin URL» | Ese aeropuerto no tiene URL del AIP recordada. Selecciónalo y carga su AIP desde URL una vez. |
+| «Comprobar AIP de todos» muestra «Sin URL» | Ese aeropuerto no está en el catálogo y no tiene URL del AIP recordada. Selecciónalo y carga su AIP desde URL una vez. |
+| «No se pudieron cargar las capas de OpenStreetMap» | Sin conexión o servidor de Overpass ocupado. Vuelve a marcar una capa o cambia de mapa y vuelve a OpenStreetMap para reintentar. |
 | La versión de la cabecera no cambia tras editar `VERSION` | La versión se lee al compilar: ejecuta `npm start`, `npm run build` o vuelve a empaquetar la aplicación. |
 | El selector de carpeta no aparece dos veces | La carpeta ya está guardada en `data/configuracion.json`. Cámbiala con **Cambiar carpeta…**. |
 | La base FAA no se actualiza | Sin conexión o la FAA no responde. La app sigue funcionando con la base local; vuelve a intentarlo con **Actualizar base de aeronaves**. |

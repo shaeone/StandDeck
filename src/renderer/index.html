@@ -232,6 +232,21 @@
             <div class="leyenda__selectores">
               <select id="selector-tema-mapa" title="Elige qué campo colorea los marcadores; automático sigue el filtro activo"></select>
               <select id="selector-tipo-mapa" title="Tipo de mapa: OpenStreetMap, Google Maps o Satélite"></select>
+              <details id="selector-capas-osm" class="capas-osm" hidden>
+                <summary
+                  id="capas-osm-resumen"
+                  class="capas-osm__resumen"
+                  title="Capas de aeropuerto de OpenStreetMap"
+                >
+                  Capas OSM
+                </summary>
+                <div
+                  id="capas-osm-lista"
+                  class="capas-osm__lista"
+                  role="group"
+                  aria-label="Capas de aeropuerto de OpenStreetMap"
+                ></div>
+              </details>
             </div>
           </div>
           <div id="leyenda-items" class="leyenda__items"></div>

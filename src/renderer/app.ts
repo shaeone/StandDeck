@@ -29,6 +29,14 @@ import {
 } from '../shared/defaults';
 import { FILTROS_VACIOS, filtrarStands, type Filtros } from '../shared/filtros';
 import { buscarAeropuerto } from '../shared/aeropuertos';
+import {
+  CAPAS_OSM,
+  definicionCapaOsm,
+  limitesDeStands,
+  normalizarCapasOsm,
+  type CapaOsmId,
+  type ElementoOsmCapa,
+} from '../shared/capas-osm';
 import { validarStand } from '../shared/edicion';
 import { designadoresIncompatibles } from '../shared/grplugin';
 import {
@@ -254,6 +262,9 @@ class Aplicacion {
   private readonly buscadorDesignador: HTMLInputElement;
   private readonly selectorTemaMapa: HTMLSelectElement;
   private readonly selectorTipoMapa: HTMLSelectElement;
+  private readonly selectorCapasOsm: HTMLDetailsElement;
+  private readonly capasOsmResumen: HTMLElement;
+  private readonly capasOsmLista: HTMLElement;
   private readonly leyendaTitulo: HTMLElement;
   private readonly leyendaItems: HTMLElement;
   private readonly geometriaControles: HTMLElement;
@@ -270,12 +281,18 @@ class Aplicacion {
   private readonly lista: ListaStands;
   private anchoPanelLista = ANCHO_PANEL_DEFECTO;
   private tipoMapa: TipoMapa = 'osm';
+  private capasOsm: CapaOsmId[] = [];
+  private datosOsm: readonly ElementoOsmCapa[] = [];
+  private datosOsmClave = '';
+  private capaOsmCargando = '';
+  private tokenCapasOsm = 0;
   private arrastrandoDivisor = false;
   private ultimaListaVisible: Stand[] = [];
   private configuracion: Configuracion = {
     carpetaExportacion: null,
     carpetaGrPlugin: null,
     carpetaAip: null,
+    capasOsm: [],
   };
 
   private estado: Estado = {
@@ -411,6 +428,9 @@ class Aplicacion {
     this.buscadorDesignador = obtenerElemento<HTMLInputElement>('#buscador-designador');
     this.selectorTemaMapa = obtenerElemento<HTMLSelectElement>('#selector-tema-mapa');
     this.selectorTipoMapa = obtenerElemento<HTMLSelectElement>('#selector-tipo-mapa');
+    this.selectorCapasOsm = obtenerElemento<HTMLDetailsElement>('#selector-capas-osm');
+    this.capasOsmResumen = obtenerElemento('#capas-osm-resumen');
+    this.capasOsmLista = obtenerElemento('#capas-osm-lista');
     this.leyendaTitulo = obtenerElemento('#leyenda-titulo');
     this.leyendaItems = obtenerElemento('#leyenda-items');
     this.geometriaControles = obtenerElemento('#geometria-controles');
@@ -456,6 +476,8 @@ class Aplicacion {
     this.rellenarFiltrosFijos();
     this.rellenarSelectorTemaMapa();
     this.rellenarSelectorTipoMapa();
+    this.rellenarSelectorCapasOsm();
+    this.actualizarVisibilidadCapasOsm();
     this.actualizarInsignia();
     this.actualizarBotonModoMasivo();
     this.actualizarBotonesEstado();
@@ -490,6 +512,9 @@ class Aplicacion {
     } catch (error) {
       this.registro.aviso(`No se pudo leer la configuración: ${mensajeDeError(error)}`);
     }
+    this.capasOsm = normalizarCapasOsm(this.configuracion.capasOsm);
+    this.actualizarSelectorCapasOsm();
+    this.mapa.setCapasOsm(this.capasOsm);
     this.actualizarBarraConfiguracion();
     try {
       const aeropuertos = await window.standdeck.obtenerAeropuertos();
@@ -599,9 +624,12 @@ class Aplicacion {
     this.selectorTipoMapa.addEventListener('change', () => {
       const valor = this.selectorTipoMapa.value;
       const tipo: TipoMapa = valor in ETIQUETA_TIPO_MAPA ? (valor as TipoMapa) : 'osm';
+      if (tipo === this.tipoMapa) return;
       this.tipoMapa = tipo;
       this.mapa.setTipoMapa(tipo);
+      this.actualizarVisibilidadCapasOsm();
       this.guardarTipoMapa();
+      if (tipo === 'osm') void this.sincronizarCapasOsm();
     });
     window.addEventListener('beforeunload', () => this.guardarTipoMapa());
     this.buscadorDesignador.addEventListener('input', () => {
@@ -959,6 +987,105 @@ class Aplicacion {
     this.selectorTipoMapa.value = this.tipoMapa;
   }
 
+  // Lista de capas de aeropuerto de OpenStreetMap; solo se muestra con OSM.
+  private rellenarSelectorCapasOsm(): void {
+    const opciones = CAPAS_OSM.map((capa) => {
+      const etiqueta = document.createElement('label');
+      etiqueta.className = 'capas-osm__opcion';
+      etiqueta.title = `Capa de OpenStreetMap: ${capa.etiquetaOsm}`;
+      const casilla = document.createElement('input');
+      casilla.type = 'checkbox';
+      casilla.value = capa.id;
+      casilla.addEventListener('change', () => this.cambiarCapasOsm());
+      const punto = document.createElement('span');
+      punto.className = 'capas-osm__punto';
+      punto.style.background = capa.color;
+      const texto = document.createElement('span');
+      texto.textContent = capa.nombre;
+      etiqueta.append(casilla, punto, texto);
+      return etiqueta;
+    });
+    this.capasOsmLista.replaceChildren(...opciones);
+    this.actualizarSelectorCapasOsm();
+  }
+
+  private actualizarSelectorCapasOsm(): void {
+    for (const casilla of this.capasOsmLista.querySelectorAll<HTMLInputElement>(
+      'input[type=checkbox]',
+    )) {
+      casilla.checked = this.capasOsm.includes(casilla.value as CapaOsmId);
+    }
+    const nombres = this.capasOsm.map((id) => definicionCapaOsm(id).nombre);
+    this.capasOsmResumen.textContent =
+      this.capasOsm.length === 0 ? 'Capas OSM' : `Capas OSM (${this.capasOsm.length})`;
+    this.capasOsmResumen.title =
+      this.capasOsm.length === 0
+        ? 'Capas de aeropuerto de OpenStreetMap (ninguna seleccionada)'
+        : `Capas de aeropuerto de OpenStreetMap: ${nombres.join(', ')}`;
+  }
+
+  private actualizarVisibilidadCapasOsm(): void {
+    const mostrar = this.tipoMapa === 'osm';
+    this.selectorCapasOsm.hidden = !mostrar;
+    if (!mostrar) this.selectorCapasOsm.open = false;
+  }
+
+  private cambiarCapasOsm(): void {
+    const marcadas = [
+      ...this.capasOsmLista.querySelectorAll<HTMLInputElement>('input[type=checkbox]:checked'),
+    ].map((casilla) => casilla.value);
+    this.capasOsm = normalizarCapasOsm(marcadas);
+    this.actualizarSelectorCapasOsm();
+    this.mapa.setCapasOsm(this.capasOsm);
+    void this.guardarCapasOsm();
+    void this.sincronizarCapasOsm();
+  }
+
+  private async guardarCapasOsm(): Promise<void> {
+    try {
+      this.configuracion = await window.standdeck.guardarCapasOsm(this.capasOsm);
+    } catch (error) {
+      this.registro.aviso(
+        `No se pudo guardar la configuración de capas OSM: ${mensajeDeError(error)}`,
+      );
+    }
+  }
+
+  // Descarga las capas de OSM del aeropuerto actual si hay alguna seleccionada
+  // y el mapa base es OpenStreetMap. El resultado se guarda en el mapa.
+  private async sincronizarCapasOsm(): Promise<void> {
+    const icao = this.estado.aeropuerto;
+    if (this.tipoMapa !== 'osm' || icao === '' || this.capasOsm.length === 0) return;
+    const limites = limitesDeStands(this.estado.stands, buscarAeropuerto(icao));
+    if (limites === null) return;
+    const clave = [icao, limites.sur, limites.oeste, limites.norte, limites.este].join('|');
+    if (clave === this.datosOsmClave) {
+      this.mapa.setDatosOsm(this.datosOsm);
+      return;
+    }
+    if (clave === this.capaOsmCargando) return;
+    const token = ++this.tokenCapasOsm;
+    this.capaOsmCargando = clave;
+    try {
+      const respuesta = await window.standdeck.obtenerCapasOsm(icao, limites);
+      if (token !== this.tokenCapasOsm || this.estado.aeropuerto !== icao) return;
+      this.datosOsm = respuesta.elementos;
+      this.datosOsmClave = clave;
+      this.mapa.setDatosOsm(respuesta.elementos);
+      this.registro.info(
+        `Capas de OpenStreetMap cargadas para ${icao}: ${respuesta.elementos.length} elementos.`,
+      );
+    } catch (error) {
+      if (token !== this.tokenCapasOsm) return;
+      this.registro.aviso(
+        `No se pudieron cargar las capas de OpenStreetMap: ${mensajeDeError(error)}`,
+      );
+      this.toasts.mostrar('No se pudieron cargar las capas de OpenStreetMap', 'aviso', 5000);
+    } finally {
+      if (token === this.tokenCapasOsm) this.capaOsmCargando = '';
+    }
+  }
+
   // El tipo de mapa se recuerda entre sesiones; sin valor guardado, OpenStreetMap.
   private leerTipoMapaGuardado(): TipoMapa {
     try {
@@ -1087,11 +1214,18 @@ class Aplicacion {
       modoGeometriaId: null,
     };
     this.actualizarBotonModoMasivo();
+    // El aeropuerto cambia: se descartan los datos OSM del anterior.
+    this.tokenCapasOsm += 1;
+    this.capaOsmCargando = '';
+    this.datosOsm = [];
+    this.datosOsmClave = '';
+    this.mapa.limpiarCapasOsm();
     this.mapa.cargar(stands, centro ? { lat: centro.lat, lon: centro.lon } : undefined);
     this.rellenarFiltros(stands);
     this.actualizarInsignia();
     this.renderizar();
     if (stands.length > 0) this.mapa.ajustarVista();
+    void this.sincronizarCapasOsm();
   }
 
   private actualizarInsignia(): void {

@@ -39,6 +39,7 @@ import type {
 } from '../shared/types';
 import { normalizarStandGRPlugin, normalizarStandGuardado } from '../shared/grplugin';
 import { normalizarListaDesignadores } from '../shared/designadores';
+import { normalizarCapasOsm } from '../shared/capas-osm';
 import { NOMBRE_CARPETA } from './migracion-datos';
 const PATRON_ICAO = /^[A-Z]{4}$/;
 const MAX_VERSIONES_HISTORIAL = 20;
@@ -229,7 +230,12 @@ export function existeCarpetaAeropuerto(icao: string): boolean {
 // Configuración global. Si el fichero no existe o está dañado, no hay carpeta
 // de exportación por defecto (se pedirá al usuario al exportar).
 export function cargarConfiguracion(): Configuracion {
-  const vacia: Configuracion = { carpetaExportacion: null, carpetaGrPlugin: null, carpetaAip: null };
+  const vacia: Configuracion = {
+    carpetaExportacion: null,
+    carpetaGrPlugin: null,
+    carpetaAip: null,
+    capasOsm: [],
+  };
   const ruta = rutaConfiguracion();
   if (!fs.existsSync(ruta)) return vacia;
   try {
@@ -240,6 +246,7 @@ export function cargarConfiguracion(): Configuracion {
       carpetaExportacion: normalizarCarpetaConfiguracion(registro['carpetaExportacion']),
       carpetaGrPlugin: normalizarCarpetaConfiguracion(registro['carpetaGrPlugin']),
       carpetaAip: normalizarCarpetaConfiguracion(registro['carpetaAip']),
+      capasOsm: normalizarCapasOsm(registro['capasOsm']),
     };
   } catch {
     return vacia;
@@ -251,6 +258,7 @@ export function guardarConfiguracion(configuracion: Configuracion): Configuracio
     carpetaExportacion: normalizarCarpetaConfiguracion(configuracion.carpetaExportacion),
     carpetaGrPlugin: normalizarCarpetaConfiguracion(configuracion.carpetaGrPlugin),
     carpetaAip: normalizarCarpetaConfiguracion(configuracion.carpetaAip),
+    capasOsm: normalizarCapasOsm(configuracion.capasOsm),
   };
   escribirJsonAtomico(rutaConfiguracion(), normalizada);
   return normalizada;
@@ -640,7 +648,9 @@ export function guardarStands(icao: string, stands: readonly Stand[], motivo = '
 // --- URL recordadas del AIP ------------------------------------------------
 // Se guardan en data/urls-aip.json por ICAO para conservarlas aunque se
 // elimine el aeropuerto. El formato anterior (data/{ICAO}/aip-url.json) se
-// sigue leyendo y se migra al fichero global.
+// sigue leyendo y se migra al fichero global. Si no hay URL guardadas, se
+// devuelven las URL incluidas en la aplicación (datos/urls-aip.json, que no
+// está versionado en Git y se copia a dist/datos en el build).
 
 function rutaUrlsAipGlobal(): string {
   return path.join(rutaRaizDatos(), 'data', 'urls-aip.json');
@@ -668,10 +678,9 @@ function limpiarUrlsAip(urls: readonly unknown[]): string[] {
   return limpias;
 }
 
-function cargarRegistroUrlsAip(): Record<string, EntradaUrlsAip> {
+function leerRegistroUrlsAip(ruta: string): Record<string, EntradaUrlsAip> {
   const registro: Record<string, EntradaUrlsAip> = {};
   try {
-    const ruta = rutaUrlsAipGlobal();
     if (!fs.existsSync(ruta)) return registro;
     const datos = JSON.parse(fs.readFileSync(ruta, 'utf8')) as unknown;
     if (typeof datos !== 'object' || datos === null || Array.isArray(datos)) return registro;
@@ -696,6 +705,22 @@ function cargarRegistroUrlsAip(): Record<string, EntradaUrlsAip> {
     // Si el fichero está dañado se empieza de cero.
   }
   return registro;
+}
+
+function cargarRegistroUrlsAip(): Record<string, EntradaUrlsAip> {
+  return leerRegistroUrlsAip(rutaUrlsAipGlobal());
+}
+
+// URL incluidas en la aplicación (dist/datos/urls-aip.json). Se leen una vez.
+let registroUrlsAipIncluidas: Record<string, EntradaUrlsAip> | null = null;
+
+function cargarRegistroUrlsAipIncluidas(): Record<string, EntradaUrlsAip> {
+  if (registroUrlsAipIncluidas === null) {
+    registroUrlsAipIncluidas = leerRegistroUrlsAip(
+      path.join(__dirname, '..', 'datos', 'urls-aip.json'),
+    );
+  }
+  return registroUrlsAipIncluidas;
 }
 
 function guardarRegistroUrlsAip(registro: Record<string, EntradaUrlsAip>): void {
@@ -736,7 +761,7 @@ export function cargarUrlsAip(icao: string): string[] {
   const guardadas = registro[codigo]?.urls;
   if (guardadas !== undefined && guardadas.length > 0) return guardadas;
   const antiguas = cargarUrlsAipAntiguas(codigo);
-  if (antiguas.length === 0) return [];
+  if (antiguas.length === 0) return cargarRegistroUrlsAipIncluidas()[codigo]?.urls ?? [];
   // Migra las URL del formato anterior al fichero global.
   try {
     registro[codigo] = { urls: antiguas, fecha: fechaIso() };

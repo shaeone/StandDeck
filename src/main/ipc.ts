@@ -18,6 +18,7 @@ import type {
   ResultadoRevision,
   Stand,
 } from '../shared/types';
+import type { RespuestaCapasOsm } from '../shared/capas-osm';
 import {
   normalizarVersionInfo,
   resumirBaseAeronaves,
@@ -46,7 +47,12 @@ import {
   exportarVariosAeropuertos,
   listarAeropuertosExportables,
 } from './exportar-grplugin';
-import { obtenerConfiguracion, seleccionarCarpetaExportacion } from './configuracion';
+import {
+  guardarCapasOsm,
+  obtenerConfiguracion,
+  seleccionarCarpetaExportacion,
+} from './configuracion';
+import { obtenerCapasOsm } from './osm';
 import { aplicarRevisionAip, descartarRevisionAip } from './revision-aip';
 import { comprobarAipTodos } from './comprobacion-aip';
 import { crearAeropuerto, editarAeropuerto, listarAeropuertos } from './aeropuertos';
@@ -150,6 +156,17 @@ export function registrarIpc(): void {
     'configuracion:seleccionar-carpeta-exportacion',
     async (evento): Promise<Configuracion | null> => {
       return seleccionarCarpetaExportacion(BrowserWindow.fromWebContents(evento.sender));
+    },
+  );
+
+  ipcMain.handle('configuracion:guardar-capas-osm', (_evento, capas: unknown): Configuracion => {
+    return guardarCapasOsm(capas);
+  });
+
+  ipcMain.handle(
+    'osm:capas',
+    async (_evento, icao: unknown, limites: unknown): Promise<RespuestaCapasOsm> => {
+      return obtenerCapasOsm(exigirIcao(icao), limites);
     },
   );
 

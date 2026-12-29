@@ -20,6 +20,7 @@ import type {
   ResultadoImportacion,
   ResultadoRevision,
 } from '../shared/types';
+import type { CapaOsmId, LimitesOsm, RespuestaCapasOsm } from '../shared/capas-osm';
 import type {
   AircraftDatabase,
   AircraftDbApi,
@@ -88,6 +89,10 @@ const api: ApiStandDeck = {
     ipcRenderer.invoke('configuracion:obtener') as Promise<Configuracion>,
   seleccionarCarpetaExportacion: () =>
     ipcRenderer.invoke('configuracion:seleccionar-carpeta-exportacion') as Promise<Configuracion | null>,
+  guardarCapasOsm: (capas: CapaOsmId[]) =>
+    ipcRenderer.invoke('configuracion:guardar-capas-osm', capas) as Promise<Configuracion>,
+  obtenerCapasOsm: (icao, limites: LimitesOsm) =>
+    ipcRenderer.invoke('osm:capas', icao, limites) as Promise<RespuestaCapasOsm>,
   aplicarRevisionAip: (idRevision, seleccion) =>
     ipcRenderer.invoke('aip:aplicar-revision', idRevision, seleccion) as Promise<ResultadoRevision>,
   descartarRevisionAip: (idRevision) =>

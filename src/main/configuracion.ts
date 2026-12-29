@@ -2,11 +2,21 @@
 import { dialog, type BrowserWindow, type OpenDialogOptions } from 'electron';
 import path from 'node:path';
 import type { Configuracion } from '../shared/types';
+import { normalizarCapasOsm } from '../shared/capas-osm';
 import { modoDiagnosticoActivo } from './diagnostico';
 import * as persistencia from './persistencia';
 
 export function obtenerConfiguracion(): Configuracion {
   return persistencia.cargarConfiguracion();
+}
+
+// Guarda las capas de aeropuerto de OpenStreetMap activas.
+export function guardarCapasOsm(capas: unknown): Configuracion {
+  const actual = persistencia.cargarConfiguracion();
+  return persistencia.guardarConfiguracion({
+    ...actual,
+    capasOsm: normalizarCapasOsm(capas),
+  });
 }
 
 export type CarpetaArchivo = 'grplugin' | 'aip';
