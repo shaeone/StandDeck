@@ -4,8 +4,9 @@
 //   data/{ICAO}/aip-original.json      último parseo AIP (solo lectura)
 //   data/{ICAO}/grplugin-original.json último GRPlugin importado
 //   data/{ICAO}/grplugin-global.json   GROUP y STANDLIST del GRPlugin importado
-//   data/configuracion.json            configuración global (carpeta de exportación elegida)
-//   data/{ICAO}/aip-url.json           últimas URL del AIP usadas en el aeropuerto
+//   data/configuracion.json            configuración global (carpeta de exportación y últimas carpetas elegidas)
+//   data/urls-aip.json                 últimas URL del AIP por aeropuerto (se conservan al eliminar)
+//   data/{ICAO}/aip-url.json           formato anterior de las URL del AIP (se migra al leer)
 //   data/{ICAO}/historial/*.json       copias automáticas anteriores a cada guardado
 //   data/{ICAO}/historial-movimientos.json  histórico de guardados, deshechos y restauraciones
 //   data/aircraft-db.json              base de datos FAA de características de aeronaves
@@ -228,24 +229,28 @@ export function existeCarpetaAeropuerto(icao: string): boolean {
 // Configuración global. Si el fichero no existe o está dañado, no hay carpeta
 // de exportación por defecto (se pedirá al usuario al exportar).
 export function cargarConfiguracion(): Configuracion {
+  const vacia: Configuracion = { carpetaExportacion: null, carpetaGrPlugin: null, carpetaAip: null };
   const ruta = rutaConfiguracion();
-  if (!fs.existsSync(ruta)) return { carpetaExportacion: null };
+  if (!fs.existsSync(ruta)) return vacia;
   try {
     const datos: unknown = JSON.parse(fs.readFileSync(ruta, 'utf8'));
-    if (typeof datos !== 'object' || datos === null) return { carpetaExportacion: null };
+    if (typeof datos !== 'object' || datos === null) return vacia;
+    const registro = datos as Record<string, unknown>;
     return {
-      carpetaExportacion: normalizarCarpetaConfiguracion(
-        (datos as { carpetaExportacion?: unknown }).carpetaExportacion,
-      ),
+      carpetaExportacion: normalizarCarpetaConfiguracion(registro['carpetaExportacion']),
+      carpetaGrPlugin: normalizarCarpetaConfiguracion(registro['carpetaGrPlugin']),
+      carpetaAip: normalizarCarpetaConfiguracion(registro['carpetaAip']),
     };
   } catch {
-    return { carpetaExportacion: null };
+    return vacia;
   }
 }
 
 export function guardarConfiguracion(configuracion: Configuracion): Configuracion {
   const normalizada: Configuracion = {
     carpetaExportacion: normalizarCarpetaConfiguracion(configuracion.carpetaExportacion),
+    carpetaGrPlugin: normalizarCarpetaConfiguracion(configuracion.carpetaGrPlugin),
+    carpetaAip: normalizarCarpetaConfiguracion(configuracion.carpetaAip),
   };
   escribirJsonAtomico(rutaConfiguracion(), normalizada);
   return normalizada;
@@ -633,37 +638,114 @@ export function guardarStands(icao: string, stands: readonly Stand[], motivo = '
 }
 
 // --- URL recordadas del AIP ------------------------------------------------
+// Se guardan en data/urls-aip.json por ICAO para conservarlas aunque se
+// elimine el aeropuerto. El formato anterior (data/{ICAO}/aip-url.json) se
+// sigue leyendo y se migra al fichero global.
 
-function rutaUrlsAip(icao: string): string {
+function rutaUrlsAipGlobal(): string {
+  return path.join(rutaRaizDatos(), 'data', 'urls-aip.json');
+}
+
+function rutaUrlsAipAntigua(icao: string): string {
   return rutaFichero(normalizarIcao(icao), 'aip-url.json');
+}
+
+interface EntradaUrlsAip {
+  urls: string[];
+  fecha?: string;
+}
+
+function limpiarUrlsAip(urls: readonly unknown[]): string[] {
+  const vistas = new Set<string>();
+  const limpias: string[] = [];
+  for (const valor of urls) {
+    if (typeof valor !== 'string') continue;
+    const url = valor.trim();
+    if (url === '' || vistas.has(url)) continue;
+    vistas.add(url);
+    limpias.push(url);
+  }
+  return limpias;
+}
+
+function cargarRegistroUrlsAip(): Record<string, EntradaUrlsAip> {
+  const registro: Record<string, EntradaUrlsAip> = {};
+  try {
+    const ruta = rutaUrlsAipGlobal();
+    if (!fs.existsSync(ruta)) return registro;
+    const datos = JSON.parse(fs.readFileSync(ruta, 'utf8')) as unknown;
+    if (typeof datos !== 'object' || datos === null || Array.isArray(datos)) return registro;
+    for (const [icao, valor] of Object.entries(datos as Record<string, unknown>)) {
+      const codigo = icao.trim().toUpperCase();
+      if (!PATRON_ICAO.test(codigo)) continue;
+      let crudas: unknown = null;
+      let fecha: string | undefined;
+      if (Array.isArray(valor)) {
+        crudas = valor;
+      } else if (typeof valor === 'object' && valor !== null) {
+        const objeto = valor as Record<string, unknown>;
+        crudas = objeto['urls'];
+        if (typeof objeto['fecha'] === 'string') fecha = objeto['fecha'];
+      }
+      if (!Array.isArray(crudas)) continue;
+      const urls = limpiarUrlsAip(crudas);
+      if (urls.length === 0) continue;
+      registro[codigo] = fecha === undefined ? { urls } : { urls, fecha };
+    }
+  } catch {
+    // Si el fichero está dañado se empieza de cero.
+  }
+  return registro;
+}
+
+function guardarRegistroUrlsAip(registro: Record<string, EntradaUrlsAip>): void {
+  escribirJsonAtomico(rutaUrlsAipGlobal(), registro);
 }
 
 export function guardarUrlsAip(icao: string, urls: readonly string[]): void {
   const codigo = normalizarIcao(icao);
-  const limpias = [...new Set(urls.map((url) => url.trim()).filter((url) => url !== ''))];
-  const ruta = rutaUrlsAip(codigo);
-  if (limpias.length === 0) {
-    fs.rmSync(ruta, { force: true });
-    return;
+  const limpias = limpiarUrlsAip(urls);
+  const registro = cargarRegistroUrlsAip();
+  if (limpias.length === 0) delete registro[codigo];
+  else registro[codigo] = { urls: limpias, fecha: fechaIso() };
+  guardarRegistroUrlsAip(registro);
+  try {
+    fs.rmSync(rutaUrlsAipAntigua(codigo), { force: true });
+  } catch {
+    // Limpieza de mejor esfuerzo del formato anterior.
   }
-  escribirAtomico(
-    ruta,
-    `${JSON.stringify({ urls: limpias, fecha: fechaIso() }, null, 2)}\n`,
-    codigo,
-  );
+}
+
+function cargarUrlsAipAntiguas(codigo: string): string[] {
+  try {
+    const ruta = rutaUrlsAipAntigua(codigo);
+    if (!fs.existsSync(ruta)) return [];
+    const datos = JSON.parse(fs.readFileSync(ruta, 'utf8')) as unknown;
+    if (typeof datos !== 'object' || datos === null || Array.isArray(datos)) return [];
+    const urls = (datos as Record<string, unknown>)['urls'];
+    if (!Array.isArray(urls)) return [];
+    return limpiarUrlsAip(urls);
+  } catch {
+    return [];
+  }
 }
 
 export function cargarUrlsAip(icao: string): string[] {
   const codigo = normalizarIcao(icao);
+  const registro = cargarRegistroUrlsAip();
+  const guardadas = registro[codigo]?.urls;
+  if (guardadas !== undefined && guardadas.length > 0) return guardadas;
+  const antiguas = cargarUrlsAipAntiguas(codigo);
+  if (antiguas.length === 0) return [];
+  // Migra las URL del formato anterior al fichero global.
   try {
-    const datos = leerJson(rutaUrlsAip(codigo), `aip-url.json de ${codigo}`);
-    if (typeof datos !== 'object' || datos === null || Array.isArray(datos)) return [];
-    const urls = (datos as Record<string, unknown>)['urls'];
-    if (!Array.isArray(urls)) return [];
-    return [...new Set(urls.filter((url): url is string => typeof url === 'string').map((url) => url.trim()).filter((url) => url !== ''))];
+    registro[codigo] = { urls: antiguas, fecha: fechaIso() };
+    guardarRegistroUrlsAip(registro);
+    fs.rmSync(rutaUrlsAipAntigua(codigo), { force: true });
   } catch {
-    return [];
+    // Si no se puede migrar, se devuelven igualmente.
   }
+  return antiguas;
 }
 
 // Aplica la regla actual de listas de designadores ("50-52" = 50 y 52) a los
@@ -991,7 +1073,8 @@ export function resetearAeropuerto(icao: string): void {
 }
 
 // Elimina todos los datos de un aeropuerto: stands.json, originales, caché del AIP
-// y documentos pendientes. El log de parseo se conserva y anota la operación.
+// y documentos pendientes. El log de parseo y las URL recordadas del AIP se
+// conservan y se anota la operación.
 export function eliminarAeropuerto(icao: string): void {
   const codigo = normalizarIcao(icao);
   const carpeta = rutaCarpetaAeropuerto(codigo);
@@ -1008,8 +1091,8 @@ export function eliminarAeropuerto(icao: string): void {
   }
   registrarLogParseo(codigo, [
     habiaDatos
-      ? 'Aeropuerto eliminado: se borran stands, originales y caché.'
-      : 'Aeropuerto eliminado: no había datos guardados.',
+      ? 'Aeropuerto eliminado: se borran stands, originales y caché; se conservan las URL recordadas del AIP.'
+      : 'Aeropuerto eliminado: no había datos guardados; se conservan las URL recordadas del AIP.',
   ]);
 }
 

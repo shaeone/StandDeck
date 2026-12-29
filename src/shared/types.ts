@@ -209,6 +209,14 @@ export interface EdicionStandAip {
   lon: number;
 }
 
+// Edición del valor AIP de un campo de un stand ya existente en la revisión.
+// En posición, el valor es "lat, lon".
+export interface EdicionCampoAip {
+  id: string; // id del stand en el estado actual
+  campo: CampoAip;
+  valor: string;
+}
+
 export interface ResultadoCargaAip {
   icao: string;
   estado: EstadoCargaAip;
@@ -272,6 +280,8 @@ export interface SeleccionRevisionAip {
   bajas: string[]; // ids
   // Ediciones de los stands nuevos antes de importarlos.
   ediciones?: EdicionStandAip[];
+  // Ediciones de los valores AIP de campos modificados antes de aplicarlos.
+  edicionesCampos?: EdicionCampoAip[];
 }
 
 export interface ResultadoRevision {
@@ -376,6 +386,8 @@ export interface ResultadoHistorialRestaurado {
 // Configuración global de la aplicación (se conserva entre ejecuciones).
 export interface Configuracion {
   carpetaExportacion: string | null; // null hasta que el usuario elige una carpeta
+  carpetaGrPlugin: string | null; // última carpeta elegida al importar un GRPlugin
+  carpetaAip: string | null; // última carpeta elegida al cargar un AIP desde archivo
 }
 
 // Resultado de una exportación a GRPlugin.

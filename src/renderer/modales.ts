@@ -76,9 +76,12 @@ export class DialogoUrl {
   private readonly sugerenciasIcao: HTMLDataListElement;
   private readonly error: HTMLElement;
   private readonly botonCancelar: HTMLButtonElement;
+  private readonly obtenerUrlsAip: (icao: string) => Promise<string[]>;
   private alAceptar: ((icao: string, urls: string[]) => void) | null = null;
+  private ultimaIcaoConsultada = '';
+  private ultimasUrlsSugeridas = '';
 
-  constructor(dialogo: HTMLDialogElement) {
+  constructor(dialogo: HTMLDialogElement, obtenerUrlsAip: (icao: string) => Promise<string[]>) {
     this.dialogo = dialogo;
     this.formulario = obtenerElemento<HTMLFormElement>(dialogo, '#form-url');
     this.entrada = obtenerElemento<HTMLTextAreaElement>(dialogo, '#url-aip');
@@ -86,7 +89,17 @@ export class DialogoUrl {
     this.sugerenciasIcao = obtenerElemento<HTMLDataListElement>(dialogo, '#url-icao-sugerencias');
     this.error = obtenerElemento(dialogo, '#url-error');
     this.botonCancelar = obtenerElemento<HTMLButtonElement>(dialogo, '#url-cancelar');
+    this.obtenerUrlsAip = obtenerUrlsAip;
 
+    // Al escribir un ICAO se rellenan las URL recordadas de ese aeropuerto.
+    this.entradaIcao.addEventListener('input', () => {
+      if (PATRON_ICAO.test(this.entradaIcao.value.trim().toUpperCase())) {
+        void this.rellenarUrlsRecordadas();
+      }
+    });
+    this.entradaIcao.addEventListener('change', () => {
+      void this.rellenarUrlsRecordadas();
+    });
     this.botonCancelar.addEventListener('click', () => this.dialogo.close());
     this.formulario.addEventListener('submit', (evento) => {
       evento.preventDefault();
@@ -129,13 +142,37 @@ export class DialogoUrl {
     this.entradaIcao.value = icaoInicial;
     llenarDatalistAeropuertos(this.sugerenciasIcao, icaoInicial);
     this.entrada.value = urlsIniciales.join('\n');
+    this.ultimasUrlsSugeridas = this.entrada.value;
+    this.ultimaIcaoConsultada = '';
     this.mostrarError(null);
     this.dialogo.showModal();
+    if (icaoInicial !== '' && urlsIniciales.length === 0) void this.rellenarUrlsRecordadas();
     if (icaoInicial === '') {
       this.entradaIcao.focus();
     } else {
       this.entrada.focus();
       if (urlsIniciales.length > 0) this.entrada.select();
+    }
+  }
+
+  private async rellenarUrlsRecordadas(): Promise<void> {
+    const icao = this.entradaIcao.value.trim().toUpperCase();
+    if (!PATRON_ICAO.test(icao) || icao === this.ultimaIcaoConsultada) return;
+    this.ultimaIcaoConsultada = icao;
+    let urls: string[];
+    try {
+      urls = await this.obtenerUrlsAip(icao);
+    } catch {
+      return;
+    }
+    if (!this.dialogo.open || this.entradaIcao.value.trim().toUpperCase() !== icao) return;
+    if (urls.length === 0) return;
+    const texto = urls.join('\n');
+    const actual = this.entrada.value;
+    // Solo rellena si el campo está vacío o solo tiene las URL sugeridas antes.
+    if (actual.trim() === '' || actual === this.ultimasUrlsSugeridas) {
+      this.entrada.value = texto;
+      this.ultimasUrlsSugeridas = texto;
     }
   }
 

@@ -56,7 +56,7 @@
         <button type="button" id="boton-exportar-grplugin" class="boton boton--secundario" disabled title="Exporta los stands del aeropuerto en formato GRpluginStands.txt">Exportar GRPlugin</button>
         <button type="button" id="boton-exportar-varios" class="boton boton--secundario" title="Exporta varios aeropuertos (por FIR o individuales) en un único GRpluginStands.txt">Exportar varios…</button>
         <button type="button" id="boton-salud" class="boton boton--secundario" disabled title="Revisa errores y avisos del aeropuerto antes de exportar">Salud</button>
-        <button type="button" id="boton-modo-masivo" class="boton boton--secundario" aria-pressed="false" disabled title="Activa el dibujo de un rectángulo en el mapa para seleccionar stands; también puedes seleccionar filas con Ctrl/Shift+Clic">Modo edición masiva</button>
+        <button type="button" id="boton-modo-masivo" class="boton boton--secundario" aria-pressed="false" disabled title="Activa el dibujo de un rectángulo en el mapa para seleccionar stands; también puedes seleccionar con Ctrl/Shift+Clic en la lista o Mayús+Clic en el mapa">Modo edición masiva</button>
         <button type="button" id="boton-restaurar-originales" class="boton boton--secundario" disabled title="Restaura los valores originales del AIP o GRPlugin en los stands visibles">Restaurar originales</button>
         <span class="barra-acciones__separador" aria-hidden="true"></span>
         <button type="button" id="boton-abrir-carpeta" class="boton boton--secundario">Abrir carpeta de datos</button>
@@ -144,7 +144,7 @@
           <span class="lista-cabecera__acciones">
             <button type="button" id="boton-seleccionar-visibles" class="boton boton--secundario boton--compacto" disabled title="Selecciona todos los stands visibles con los filtros actuales">Seleccionar visibles</button>
             <button type="button" id="boton-geometria" class="boton boton--secundario boton--compacto" disabled title="Edita en el mapa la posición, el radio o el polígono COORD del stand seleccionado">Geometría</button>
-            <button type="button" id="boton-editar-seleccion" class="boton boton--secundario boton--compacto" disabled title="Abre la edición masiva de los stands seleccionados (Ctrl/Clic o Mayús+Clic para seleccionar varios)">Editar selección</button>
+            <button type="button" id="boton-editar-seleccion" class="boton boton--secundario boton--compacto" disabled title="Abre la edición masiva de los stands seleccionados (Ctrl/Clic o Mayús+Clic en la lista, Mayús+Clic en el mapa, o botón derecho sobre un seleccionado)">Editar selección</button>
           </span>
         </div>
 
@@ -163,6 +163,24 @@
                 </th>
                 <th data-campo="salida" scope="col" class="ordenable" aria-sort="none">
                   Salida<span class="indicador" aria-hidden="true"></span>
+                </th>
+                <th
+                  data-campo="use"
+                  scope="col"
+                  class="ordenable"
+                  aria-sort="none"
+                  title="USE: letras de uso del stand"
+                >
+                  USE<span class="indicador" aria-hidden="true"></span>
+                </th>
+                <th
+                  data-campo="prioridad"
+                  scope="col"
+                  class="ordenable"
+                  aria-sort="none"
+                  title="PRIORITY: prioridad de asignación (-3 a +3)"
+                >
+                  Prioridad<span class="indicador" aria-hidden="true"></span>
                 </th>
                 <th data-campo="incompatibilidades" scope="col" class="ordenable" aria-sort="none">
                   Incompat.<span class="indicador" aria-hidden="true"></span>
@@ -536,6 +554,8 @@
         </div>
       </div>
     </dialog>
+
+    <div id="menu-contextual" class="menu-contextual" role="menu" hidden></div>
 
     <div id="toasts" class="toasts" aria-live="polite"></div>
 

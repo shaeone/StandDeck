@@ -68,6 +68,82 @@ function numeroDeEdicion(registro: Record<string, unknown>, campo: string): numb
   return Number.isFinite(numero) ? numero : null;
 }
 
+// Recalcula las medidas explícitas si venían del MAX ACFT anterior.
+function actualizarDimensionesMaxAcft(original: StandAIP, editado: StandAIP): void {
+  if (editado.maxAcft === original.maxAcft) return;
+  const dimsOriginal = interpretarDimensionesAip(original.maxAcft, '');
+  const dimsNuevo = interpretarDimensionesAip(editado.maxAcft, '');
+  if (original.wingspanM === dimsOriginal.wingspanM) {
+    if (dimsNuevo.wingspanM === null) delete editado.wingspanM;
+    else editado.wingspanM = dimsNuevo.wingspanM;
+  }
+  if (original.lengthM === dimsOriginal.lengthM) {
+    if (dimsNuevo.lengthM === null) delete editado.lengthM;
+    else editado.lengthM = dimsNuevo.lengthM;
+  }
+  if (original.heightM === dimsOriginal.heightM) {
+    if (dimsNuevo.heightM === null) delete editado.heightM;
+    else editado.heightM = dimsNuevo.heightM;
+  }
+}
+
+// Aplica una edición del valor AIP de un campo de un stand existente.
+function aplicarEdicionCampo(
+  original: StandAIP,
+  campo: CampoAip,
+  valor: string,
+  db: AircraftDatabase | null,
+  conocidos: ReadonlySet<string>,
+): StandAIP {
+  const designador = original.designador;
+  const editado: StandAIP = copiarStandAIP(original);
+  switch (campo) {
+    case 'rampa':
+      editado.rampa = valor.trim();
+      break;
+    case 'maxAcft': {
+      const texto = valor.trim();
+      if (texto === '') {
+        editado.maxAcft = '';
+      } else {
+        const normalizado = normalizarMaxAcft(texto, db);
+        if (normalizado.valor === '') {
+          throw new Error(
+            `Máx. aeronave del stand ${designador} no válido: «${texto}». Escribe un código ICAO o una medida en metros.`,
+          );
+        }
+        editado.maxAcft = normalizado.valor;
+      }
+      actualizarDimensionesMaxAcft(original, editado);
+      break;
+    }
+    case 'salida': {
+      const salida = SALIDAS.find((opcion) => opcion === valor.trim());
+      if (salida === undefined) throw new Error(`Salida no válida para el stand ${designador}`);
+      editado.salida = salida;
+      break;
+    }
+    case 'incompatibilidades':
+      editado.incompatibilidades = normalizarListaDesignadores(valor.split(','), conocidos);
+      break;
+    case 'posicion': {
+      const partes = valor.split(',').map((parte) => parte.trim());
+      const lat = Number((partes[0] ?? '').replace(',', '.'));
+      const lon = Number((partes[1] ?? '').replace(',', '.'));
+      if (partes.length !== 2 || !Number.isFinite(lat) || lat < -90 || lat > 90) {
+        throw new Error(`Latitud no válida para el stand ${designador}: debe estar entre -90 y 90`);
+      }
+      if (!Number.isFinite(lon) || lon < -180 || lon > 180) {
+        throw new Error(`Longitud no válida para el stand ${designador}: debe estar entre -180 y 180`);
+      }
+      editado.lat = lat;
+      editado.lon = lon;
+      break;
+    }
+  }
+  return editado;
+}
+
 // Construye el stand editado a partir del alta del AIP y los datos del resumen.
 // Solo se admiten valores válidos: MAX ACFT como código ICAO o medida en metros.
 function aplicarEdicionAlta(
@@ -131,24 +207,7 @@ function aplicarEdicionAlta(
     lon,
   };
 
-  // Si las medidas explícitas venían del MAX ACFT anterior, se recalculan con el nuevo.
-  if (editado.maxAcft !== original.maxAcft) {
-    const dimsOriginal = interpretarDimensionesAip(original.maxAcft, '');
-    const dimsNuevo = interpretarDimensionesAip(editado.maxAcft, '');
-    if (original.wingspanM === dimsOriginal.wingspanM) {
-      if (dimsNuevo.wingspanM === null) delete editado.wingspanM;
-      else editado.wingspanM = dimsNuevo.wingspanM;
-    }
-    if (original.lengthM === dimsOriginal.lengthM) {
-      if (dimsNuevo.lengthM === null) delete editado.lengthM;
-      else editado.lengthM = dimsNuevo.lengthM;
-    }
-    if (original.heightM === dimsOriginal.heightM) {
-      if (dimsNuevo.heightM === null) delete editado.heightM;
-      else editado.heightM = dimsNuevo.heightM;
-    }
-  }
-
+  actualizarDimensionesMaxAcft(original, editado);
   return editado;
 }
 
@@ -158,10 +217,11 @@ interface SeleccionSaneada {
 }
 
 // Comprueba la selección contra la revisión: solo se aceptan campos, altas,
-// bajas y ediciones de altas que la revisión haya detectado.
+// bajas y ediciones de altas o de campos modificados que la revisión haya detectado.
 function sanearSeleccion(
   valor: unknown,
   revision: RevisionAip,
+  aipNuevo: readonly StandAIP[],
   db: AircraftDatabase | null,
 ): SeleccionSaneada {
   if (typeof valor !== 'object' || valor === null || Array.isArray(valor)) {
@@ -225,6 +285,37 @@ function sanearSeleccion(
     }
   }
 
+  // Ediciones de los valores AIP de campos de stands existentes: solo se admiten
+  // en campos que la revisión haya detectado y que estén marcados para aplicar.
+  if (Array.isArray(objeto['edicionesCampos'])) {
+    const modificadosPorId = new Map(revision.modificados.map((modificado) => [modificado.id, modificado]));
+    const aipPorClave = new Map(aipNuevo.map((aip) => [claveDesignador(aip.designador), aip]));
+    const seleccionadosPorId = new Map(campos.map((entrada) => [entrada.id, new Set(entrada.campos)]));
+    for (const entrada of objeto['edicionesCampos']) {
+      if (typeof entrada !== 'object' || entrada === null) continue;
+      const registro = entrada as Record<string, unknown>;
+      const id = typeof registro['id'] === 'string' ? registro['id'] : '';
+      const campoValor = registro['campo'];
+      const permitidos = camposPermitidos.get(id);
+      if (
+        permitidos === undefined ||
+        typeof campoValor !== 'string' ||
+        !permitidos.has(campoValor as CampoAip) ||
+        !seleccionadosPorId.get(id)?.has(campoValor as CampoAip)
+      ) {
+        continue;
+      }
+      const modificado = modificadosPorId.get(id);
+      if (modificado === undefined) continue;
+      const original = aipPorClave.get(claveDesignador(modificado.designador));
+      if (original === undefined) continue;
+      const clave = claveDesignador(original.designador);
+      const base = ediciones.get(clave) ?? original;
+      const valor = typeof registro['valor'] === 'string' ? registro['valor'] : '';
+      ediciones.set(clave, aplicarEdicionCampo(base, campoValor as CampoAip, valor, db, conocidos));
+    }
+  }
+
   const bajasPermitidas = new Set(revision.bajas.map((baja) => baja.id));
   const bajas: string[] = [];
   if (Array.isArray(objeto['bajas'])) {
@@ -246,13 +337,13 @@ export function aplicarRevisionAip(id: string, seleccion: unknown): ResultadoRev
   const { icao, revision, aipNuevo } = pendiente;
   const db = cargarAircraftDbLocal();
 
-  const { seleccion: seleccionSaneada, ediciones } = sanearSeleccion(seleccion, revision, db);
+  const { seleccion: seleccionSaneada, ediciones } = sanearSeleccion(seleccion, revision, aipNuevo, db);
   const existentesGuardados = persistencia.cargarStands(icao);
   const existentes = existentesGuardados ?? [];
   const importacionInicial = existentesGuardados === null || existentesGuardados.length === 0;
   const aipPrevio = persistencia.cargarAipOriginal(icao);
 
-  // Las ediciones del resumen sustituyen a los datos del alta en todo el AIP nuevo.
+  // Las ediciones del resumen sustituyen a los datos del AIP nuevo.
   const aipAplicado = aipNuevo.map((aip) => {
     const editado = ediciones.get(claveDesignador(aip.designador));
     return editado === undefined ? aip : editado;
@@ -296,9 +387,9 @@ export function aplicarRevisionAip(id: string, seleccion: unknown): ResultadoRev
       `${plural(aplicacion.altas, 'alta', 'altas')}, ${plural(aplicacion.bajas, 'baja', 'bajas')}${extra} ` +
       `(AIP con ${aipAplicado.length} stands; estado con ${aplicacion.stands.length} stands).` +
       (ediciones.size === 1
-        ? ` 1 stand editado en el resumen de la importación.`
+        ? ' 1 stand editado antes de aplicar.'
         : ediciones.size > 1
-          ? ` ${ediciones.size} stands editados en el resumen de la importación.`
+          ? ` ${ediciones.size} stands editados antes de aplicar.`
           : ''),
     'aip-original.json actualizado y documento pendiente eliminado de la caché.',
   ]);

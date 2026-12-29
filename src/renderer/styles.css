@@ -576,6 +576,21 @@ body.redimensionando {
   white-space: nowrap;
 }
 
+.col-use,
+.col-prioridad {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.col-use {
+  font-weight: 600;
+  letter-spacing: 0.5px;
+}
+
+.col-prioridad {
+  text-align: center;
+}
+
 .col-incompat {
   color: var(--texto-suave);
   font-size: 12px;
@@ -1819,18 +1834,31 @@ body.redimensionando {
 
 .revision-cambio {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border: 1px solid var(--borde-suave);
   border-radius: 6px;
   background: rgba(148, 163, 184, 0.06);
-  cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
 }
 
-.revision-cambio input {
+.revision-cambio input[type="checkbox"] {
   margin: 0;
+  cursor: pointer;
+}
+
+.revision-cambio__etiqueta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.revision-cambio__posicion {
+  display: inline-flex;
+  gap: 3px;
 }
 
 .revision-cambio--conflicto {
@@ -1959,7 +1987,56 @@ body.redimensionando {
 
 .revision-entrada--coord {
   min-width: 96px;
+  width: 100px;
   font-family: var(--fuente-mono);
+}
+
+.revision-entrada--cambio {
+  width: auto;
+  min-width: 60px;
+}
+
+.revision-entrada--cambio.revision-entrada--coord {
+  width: 100px;
+  min-width: 96px;
+}
+
+/* Menú contextual de mapa y lista */
+.menu-contextual {
+  position: fixed;
+  z-index: 1200;
+  min-width: 190px;
+  padding: 4px;
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  background: var(--fondo-elevado);
+  box-shadow: var(--sombra);
+}
+
+.menu-contextual[hidden] {
+  display: none;
+}
+
+.menu-contextual__item {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--texto);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.menu-contextual__item:hover,
+.menu-contextual__item:focus-visible {
+  outline: none;
+  background: var(--acento-tenue);
+  color: var(--acento);
 }
 
 /* Edición masiva (Fase 4) */

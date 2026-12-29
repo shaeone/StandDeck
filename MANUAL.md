@@ -247,7 +247,9 @@ nada directamente**:
 - Los **stands nuevos** aparecen en una tabla editable: puedes cambiar rampa,
   máx. aeronave, salida, incompatibilidades y coordenadas antes de importarlos.
 - Se abre el diálogo de revisión. Cada fila muestra el valor actual de la app y
-  el valor del AIP nuevo, con etiquetas «App» y «AIP».
+  el valor del AIP nuevo, con etiquetas «App» y «AIP». El valor AIP nuevo es
+  editable (rampa, máx. aeronave, salida, incompatibilidades, lat y lon) antes
+  de aplicar; si lo cambias, se guarda el valor editado.
 - Si un campo lo habías editado tú, aparece como **conflicto**: la casilla llega
   desmarcada para no pisar tu edición.
 - Los campos GRPlugin (USE, WTC, PRIORITY, BLOCKS…) no se comparan ni se
@@ -302,8 +304,12 @@ Detalles importantes:
   las teselas solo se aplica con OpenStreetMap; Google Maps y Satélite se ven
   con sus colores originales.
 - **Selección**: clic normal selecciona uno; `Ctrl/Cmd` + clic añade o quita;
-  `Mayús` + clic selecciona el rango. La selección se sincroniza entre lista y
-  mapa. **Seleccionar visibles** marca todos los stands filtrados.
+  `Mayús` + clic en la lista selecciona el rango y `Mayús` + clic en el mapa
+  añade el marcador a la selección. La selección se sincroniza entre lista y
+  mapa. **Seleccionar visibles** marca todos los stands filtrados. Con el botón
+  derecho sobre un stand seleccionado (en el mapa o en la lista) se abre
+  **Editar seleccionados** para abrir la edición masiva; si el stand pulsado no
+  estaba seleccionado, se selecciona solo.
 - En el mapa, el popup de un marcador permite **Editar stand**, **Eliminar
   stand** y **Geometría**.
 
@@ -362,7 +368,9 @@ guarda `stands.json`.
 1. Pulsa **Modo edición masiva** y dibuja un rectángulo sobre el mapa: puedes
    arrastrar con el botón izquierdo o hacer clic en una esquina y clic en la
    opuesta. También puedes seleccionar filas con `Ctrl/Cmd` + clic o `Mayús` +
-   clic y pulsar **Editar selección (N)**.
+   clic, o marcadores del mapa con `Mayús` + clic, y pulsar **Editar selección
+   (N)**. Con el botón derecho sobre un stand seleccionado (mapa o lista) se
+   abre **Editar stand(s) seleccionados**, que abre este mismo panel.
 2. Se abre el panel de **campos comunes**: `USE`, `WTC`, `PRIORITY`, `CALLSIGN`,
    Schengen, `NOTADEP`, `WINGSPAN máximo`, `LENGTH máximo`, `Radio`, `Salida` y
    `Máx. aeronave`.
@@ -548,13 +556,13 @@ standdeck/
     aircraft-db.json            base FAA de características de aeronaves
     aircraft-db.version.json    versión local de la base FAA
     aircraft-db.postponed.json  versión pospuesta (no volver a avisar)
-    configuracion.json          carpeta de exportación elegida
+    configuracion.json          carpeta de exportación y últimas carpetas de GRPlugin y AIP
+    urls-aip.json               últimas URL del AIP por aeropuerto (se conservan al eliminar)
     {ICAO}/
       stands.json               estado actual (editado)
       aip-original.json         último AIP parseado
       grplugin-original.json    último GRPlugin importado
       grplugin-global.json      GROUP y STANDLIST del GRPlugin
-      aip-url.json              últimas URL del AIP (para Recargar AIP)
       historial/                copias anteriores (*.json, máximo 20)
       historial-movimientos.json  guardados, deshechos y restauraciones (máx. 200)
   cache/                        documentos del AIP descargados o pendientes

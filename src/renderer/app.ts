@@ -140,6 +140,10 @@ function valorOrden(stand: Stand, campo: CampoOrden): string {
       return stand.maxAcft;
     case 'salida':
       return ETIQUETA_SALIDA[stand.salida];
+    case 'use':
+      return stand.use;
+    case 'prioridad':
+      return String(stand.priority);
     case 'incompatibilidades':
       return designadoresIncompatibles(stand).join(', ');
   }
@@ -148,10 +152,13 @@ function valorOrden(stand: Stand, campo: CampoOrden): string {
 function ordenarStands(stands: readonly Stand[], orden: Orden): Stand[] {
   const factor = orden.direccion === 'asc' ? 1 : -1;
   return [...stands].sort((a, b) => {
-    const comparacion = valorOrden(a, orden.campo).localeCompare(valorOrden(b, orden.campo), 'es', {
-      numeric: true,
-      sensitivity: 'base',
-    });
+    const comparacion =
+      orden.campo === 'prioridad'
+        ? a.priority - b.priority
+        : valorOrden(a, orden.campo).localeCompare(valorOrden(b, orden.campo), 'es', {
+            numeric: true,
+            sensitivity: 'base',
+          });
     if (comparacion !== 0) return comparacion * factor;
     const desempate = a.designador.localeCompare(b.designador, 'es', { numeric: true });
     return desempate !== 0 ? desempate * factor : a.id.localeCompare(b.id);
@@ -260,6 +267,7 @@ class Aplicacion {
   private readonly contenido: HTMLElement;
   private readonly panelLista: HTMLElement;
   private readonly divisorPaneles: HTMLElement;
+  private readonly menuContextual: HTMLElement;
   private readonly mapa: MapaStands;
   private readonly lista: ListaStands;
   private anchoPanelLista = ANCHO_PANEL_DEFECTO;
@@ -268,7 +276,11 @@ class Aplicacion {
   private ultimaListaVisible: Stand[] = [];
   private ultimoIdBuscado: string | null = null;
   private ultimaBusqueda: { texto: string; ids: string[]; indice: number } | null = null;
-  private configuracion: Configuracion = { carpetaExportacion: null };
+  private configuracion: Configuracion = {
+    carpetaExportacion: null,
+    carpetaGrPlugin: null,
+    carpetaAip: null,
+  };
 
   private estado: Estado = {
     aeropuerto: '',
@@ -296,7 +308,28 @@ class Aplicacion {
       obtenerElemento<HTMLButtonElement>('#registro-toggle'),
     );
     this.toasts = new Toasts(obtenerElemento('#toasts'));
-    this.dialogoUrl = new DialogoUrl(obtenerElemento<HTMLDialogElement>('#dialogo-url'));
+    this.menuContextual = obtenerElemento('#menu-contextual');
+    document.addEventListener('pointerdown', (evento) => {
+      if (this.menuContextual.hidden) return;
+      if (evento.target instanceof Node && this.menuContextual.contains(evento.target)) return;
+      this.cerrarMenuContextual();
+    });
+    document.addEventListener('keydown', (evento) => {
+      if (evento.key === 'Escape') this.cerrarMenuContextual();
+    });
+    this.menuContextual.addEventListener('click', (evento) => {
+      const boton =
+        evento.target instanceof Element
+          ? evento.target.closest<HTMLButtonElement>('button[data-accion]')
+          : null;
+      if (boton === null) return;
+      this.cerrarMenuContextual();
+      if (boton.dataset['accion'] === 'editar-seleccionados') this.abrirEdicionMasiva();
+    });
+    this.dialogoUrl = new DialogoUrl(
+      obtenerElemento<HTMLDialogElement>('#dialogo-url'),
+      (icao) => window.standdeck.obtenerUrlsAip(icao),
+    );
     this.dialogoAipArchivo = new DialogoAipArchivo(
       obtenerElemento<HTMLDialogElement>('#dialogo-aip-archivo'),
     );
@@ -408,13 +441,15 @@ class Aplicacion {
         onOrdenar: (campo) => this.ordenarPor(campo),
         onEditar: (id) => this.editarStand(id),
         onEliminar: (id) => void this.eliminarStand(id),
+        onContextMenu: (id, evento) => this.abrirContextoStand(id, 'lista', evento),
       },
     );
 
     this.mapa = new MapaStands(obtenerElemento('#mapa'), {
-      onSeleccion: (id) => this.seleccionar(id, 'mapa'),
+      onSeleccion: (id, ctrlOMeta, shift) => this.seleccionar(id, 'mapa', ctrlOMeta, shift),
       onEditar: (id) => this.editarStand(id),
       onEliminar: (id) => void this.eliminarStand(id),
+      onContextMenu: (id, evento) => this.abrirContextoStand(id, 'mapa', evento),
       onSeleccionRectangulo: (ids) => this.seleccionarRectangulo(ids),
       onEditarGeometria: (id) => this.editarGeometriaDesdeMapa(id),
     });
@@ -1451,8 +1486,8 @@ class Aplicacion {
       titulo: `Eliminar aeropuerto ${aeropuerto}`,
       mensaje:
         `${datosStands}(stands.json, aip-original.json, grplugin-original.json, caché del AIP, ` +
-        'nombre y FIR). Las exportaciones guardadas en la carpeta elegida no se borran. ' +
-        'El registro de actividad se conserva. Esta acción no se puede deshacer.',
+        'nombre y FIR). Las URL del AIP recordadas se conservan. Las exportaciones guardadas en la ' +
+        'carpeta elegida no se borran. El registro de actividad se conserva. Esta acción no se puede deshacer.',
       textoConfirmar: 'Eliminar aeropuerto',
       destructivo: true,
       alConfirmar: () => {
@@ -1610,7 +1645,7 @@ class Aplicacion {
     this.botonModoMasivo.classList.toggle('boton--activo', activo);
     this.botonModoMasivo.title = activo
       ? 'Modo edición masiva activo: arrastra un rectángulo sobre el mapa. Pulsa para salir.'
-      : 'Activa el dibujo de un rectángulo en el mapa para seleccionar stands; también puedes seleccionar filas con Ctrl/Shift+Clic';
+      : 'Activa el dibujo de un rectángulo en el mapa para seleccionar stands; también puedes seleccionar con Ctrl/Shift+Clic en la lista o Mayús+Clic en el mapa; con el botón derecho editas los seleccionados';
   }
 
   private actualizarBotonEditarSeleccion(listo = !this.estado.cargando): void {
@@ -1807,7 +1842,7 @@ class Aplicacion {
         this.toasts.mostrar('Exportación cancelada: falta elegir la carpeta de exportación', 'aviso', 5000);
         return;
       }
-      this.configuracion = { carpetaExportacion: resultado.carpetaExportacion };
+      this.configuracion = { ...this.configuracion, carpetaExportacion: resultado.carpetaExportacion };
       this.actualizarBarraConfiguracion();
       this.registro.info(
         `Exportación GRPlugin de ${resultado.icao}: ${resultado.stands} stands en ${resultado.ruta}.`,
@@ -1864,7 +1899,7 @@ class Aplicacion {
         this.toasts.mostrar('Exportación cancelada: falta elegir la carpeta de exportación', 'aviso', 5000);
         return;
       }
-      this.configuracion = { carpetaExportacion: resultado.carpetaExportacion };
+      this.configuracion = { ...this.configuracion, carpetaExportacion: resultado.carpetaExportacion };
       this.actualizarBarraConfiguracion();
       this.registro.info(
         `Exportación GRPlugin conjunta de ${resultado.icaos.join(', ')}: ${resultado.stands} stands en ${resultado.ruta}.`,
@@ -2014,6 +2049,22 @@ class Aplicacion {
     const anteriores = this.estado.seleccionados;
     const antes = anteriores.size;
 
+    // Mayús+Clic en el mapa: añade el stand a la selección actual.
+    if (shift && origen === 'mapa') {
+      if (!anteriores.has(id)) {
+        const conjunto = new Set(anteriores);
+        conjunto.add(id);
+        this.estado.seleccionados = conjunto;
+        this.estado.seleccionadoId = id;
+        this.estado.anclaSeleccion = id;
+        this.renderizar();
+      }
+      this.registro.info(
+        `${this.estado.seleccionados.size} stands seleccionados (Mayús+Clic en el mapa).`,
+      );
+      return;
+    }
+
     // Mayús+Clic en la lista: rango entre el ancla y la fila pulsada.
     if (shift && origen === 'lista' && this.estado.anclaSeleccion !== null) {
       const ids = this.ultimaListaVisible.map((stand) => stand.id);
@@ -2069,6 +2120,34 @@ class Aplicacion {
         `${this.estado.seleccionados.size} stands seleccionados (selección múltiple).`,
       );
     }
+  }
+
+  // Menú contextual (botón derecho) sobre un stand del mapa o de la lista.
+  private abrirContextoStand(id: string, origen: 'mapa' | 'lista', evento: MouseEvent): void {
+    if (this.estado.cargando) return;
+    if (!this.estado.stands.some((stand) => stand.id === id)) return;
+    evento.preventDefault();
+    if (!this.estado.seleccionados.has(id)) {
+      this.seleccionar(id, origen, false, false);
+    }
+    const total = this.estado.seleccionados.size;
+    const texto = total === 1 ? 'Editar stand seleccionado' : `Editar ${total} stands seleccionados`;
+    this.menuContextual.innerHTML = `<button type="button" class="menu-contextual__item" role="menuitem" data-accion="editar-seleccionados">${escaparHtml(texto)}</button>`;
+    this.menuContextual.style.left = `${evento.clientX}px`;
+    this.menuContextual.style.top = `${evento.clientY}px`;
+    this.menuContextual.hidden = false;
+    const rect = this.menuContextual.getBoundingClientRect();
+    const left = Math.max(4, Math.min(evento.clientX, window.innerWidth - rect.width - 8));
+    const top = Math.max(4, Math.min(evento.clientY, window.innerHeight - rect.height - 8));
+    this.menuContextual.style.left = `${left}px`;
+    this.menuContextual.style.top = `${top}px`;
+    this.menuContextual.querySelector<HTMLButtonElement>('button')?.focus();
+  }
+
+  private cerrarMenuContextual(): void {
+    if (this.menuContextual.hidden) return;
+    this.menuContextual.hidden = true;
+    this.menuContextual.innerHTML = '';
   }
 
   private seleccionarRectangulo(ids: readonly string[]): void {

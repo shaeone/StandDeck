@@ -20,6 +20,7 @@ import {
   type EntradaGrPlugin,
 } from '../shared/fusion';
 import { cargarAircraftDbLocal } from './aircraft-db';
+import { obtenerCarpetaArchivoRecordada, recordarCarpetaArchivo } from './configuracion';
 import { parsearGRPlugin } from './parser-grplugin';
 import * as persistencia from './persistencia';
 import { rutaDeDiagnostico } from './diagnostico';
@@ -57,8 +58,10 @@ function esEstrategia(valor: unknown): valor is EstrategiaFusion {
 export async function importarGrPluginDesdeArchivo(rutaIndicada?: string): Promise<AnalisisGrPlugin | null> {
   let ruta = rutaIndicada ?? rutaDeDiagnostico('grplugin') ?? undefined;
   if (ruta === undefined) {
+    const carpetaRecordada = obtenerCarpetaArchivoRecordada('grplugin');
     const seleccion = await dialog.showOpenDialog({
       title: 'Importar fichero GRPlugin',
+      ...(carpetaRecordada !== null ? { defaultPath: carpetaRecordada } : {}),
       properties: ['openFile'],
       filters: [
         { name: 'Fichero GRPlugin (*.txt)', extensions: ['txt'] },
@@ -67,6 +70,7 @@ export async function importarGrPluginDesdeArchivo(rutaIndicada?: string): Promi
     });
     if (seleccion.canceled || seleccion.filePaths.length === 0) return null;
     ruta = seleccion.filePaths[0];
+    if (ruta !== undefined) recordarCarpetaArchivo('grplugin', ruta);
   }
   if (ruta === undefined) return null;
 

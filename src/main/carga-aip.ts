@@ -12,6 +12,7 @@ import { calcularRevisionAip, hayCambios } from '../shared/diff-aip';
 import { parsearAIPDetallado, type ResultadoParserAIP } from './parser-aip';
 import { esPdf, parsearAIPDesdePdf, type ResultadoParserPdf } from './parser-aip-pdf';
 import * as persistencia from './persistencia';
+import { obtenerCarpetaArchivoRecordada, recordarCarpetaArchivo } from './configuracion';
 import { registrarRevisionAip } from './revision-aip';
 import { rutasDeDiagnostico } from './diagnostico';
 import { combinarResultadosAip } from '../shared/combinar-aip';
@@ -527,8 +528,10 @@ export async function cargarAipDesdeArchivo(
     if (delEntorno !== null) {
       rutas = [...new Set(delEntorno)];
     } else {
+      const carpetaRecordada = obtenerCarpetaArchivoRecordada('aip');
       const seleccion = await dialog.showOpenDialog({
         title: `Cargar AIP de ${codigo} (uno o varios archivos HTML o PDF)`,
+        ...(carpetaRecordada !== null ? { defaultPath: carpetaRecordada } : {}),
         properties: ['openFile', 'multiSelections'],
         filters: [
           { name: 'Documento del AIP (*.html, *.htm, *.pdf)', extensions: ['html', 'htm', 'pdf'] },
@@ -537,6 +540,8 @@ export async function cargarAipDesdeArchivo(
       });
       if (seleccion.canceled || seleccion.filePaths.length === 0) return null;
       rutas = [...new Set(seleccion.filePaths)];
+      const primeraRuta = rutas[0];
+      if (primeraRuta !== undefined) recordarCarpetaArchivo('aip', primeraRuta);
     }
   }
   if (rutas.length === 0) return null;

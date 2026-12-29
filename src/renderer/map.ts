@@ -10,9 +10,10 @@ import { colorTema, type TemaMapa } from '../shared/tema-mapa';
 import { escaparHtml } from './util';
 
 export interface OpcionesMapa {
-  onSeleccion: (id: string) => void;
+  onSeleccion: (id: string, ctrlOMeta: boolean, shift: boolean) => void;
   onEditar: (id: string) => void;
   onEliminar: (id: string) => void;
+  onContextMenu: (id: string, evento: MouseEvent) => void;
   onSeleccionRectangulo: (ids: string[]) => void;
   onEditarGeometria: (id: string) => void;
 }
@@ -167,9 +168,10 @@ export class MapaStands {
   private readonly onMouseDownMapa: (evento: MouseEvent) => void;
   private readonly onMouseMoveDocumento: (evento: MouseEvent) => void;
   private readonly onMouseUpDocumento: (evento: MouseEvent) => void;
-  private readonly onSeleccion: (id: string) => void;
+  private readonly onSeleccion: (id: string, ctrlOMeta: boolean, shift: boolean) => void;
   private readonly onEditar: (id: string) => void;
   private readonly onEliminar: (id: string) => void;
+  private readonly onContextMenu: (id: string, evento: MouseEvent) => void;
   private readonly onSeleccionRectangulo: (ids: string[]) => void;
   private readonly onEditarGeometria: (id: string) => void;
   private readonly capaGeometriaPoligono: L.LayerGroup;
@@ -181,6 +183,7 @@ export class MapaStands {
     this.onSeleccion = opciones.onSeleccion;
     this.onEditar = opciones.onEditar;
     this.onEliminar = opciones.onEliminar;
+    this.onContextMenu = opciones.onContextMenu;
     this.onSeleccionRectangulo = opciones.onSeleccionRectangulo;
     this.onEditarGeometria = opciones.onEditarGeometria;
     this.onMouseDownMapa = (evento) => this.iniciarArrastre(evento);
@@ -405,7 +408,19 @@ export class MapaStands {
         title: `${stand.designador} · ${stand.maxAcft}`,
       });
       marcador.bindPopup(contenidoPopup(stand), { closeButton: false, offset: [0, -6] });
-      marcador.on('click', () => this.onSeleccion(stand.id));
+      marcador.on('click', (evento) => {
+        const original = evento.originalEvent;
+        const ctrlOMeta = original.ctrlKey || original.metaKey;
+        const shift = original.shiftKey;
+        this.onSeleccion(stand.id, ctrlOMeta, shift);
+        // Con Mayús/Ctrl+Clic no se abre el popup: se está formando una selección múltiple.
+        if (ctrlOMeta || shift) marcador.closePopup();
+      });
+      marcador.on('contextmenu', (evento) => {
+        evento.originalEvent.preventDefault();
+        marcador.closePopup();
+        this.onContextMenu(stand.id, evento.originalEvent);
+      });
       marcador.on('dblclick', () => this.onEditar(stand.id));
       this.marcadores.set(stand.id, marcador);
       this.stands.set(stand.id, stand);

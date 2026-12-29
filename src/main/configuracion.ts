@@ -9,6 +9,29 @@ export function obtenerConfiguracion(): Configuracion {
   return persistencia.cargarConfiguracion();
 }
 
+export type CarpetaArchivo = 'grplugin' | 'aip';
+
+// Devuelve la última carpeta usada en el diálogo de archivo del GRPlugin o del AIP.
+export function obtenerCarpetaArchivoRecordada(tipo: CarpetaArchivo): string | null {
+  const actual = persistencia.cargarConfiguracion();
+  return tipo === 'grplugin' ? actual.carpetaGrPlugin : actual.carpetaAip;
+}
+
+// Recuerda la carpeta del archivo elegido para el próximo diálogo del mismo tipo.
+export function recordarCarpetaArchivo(tipo: CarpetaArchivo, rutaArchivo: string): void {
+  try {
+    const actual = persistencia.cargarConfiguracion();
+    const carpeta = path.dirname(rutaArchivo);
+    const cambios: Configuracion =
+      tipo === 'grplugin'
+        ? { ...actual, carpetaGrPlugin: carpeta }
+        : { ...actual, carpetaAip: carpeta };
+    persistencia.guardarConfiguracion(cambios);
+  } catch {
+    // La preferencia no debe interrumpir la carga del archivo.
+  }
+}
+
 // Abre el selector nativo de carpetas. Si el usuario cancela devuelve null;
 // si elige una carpeta, la guarda como carpeta de exportación por defecto.
 export async function seleccionarCarpetaExportacion(
@@ -45,7 +68,8 @@ export async function resolverCarpetaExportacion(
     const indicada = (process.env['STANDDECK_DIAGNOSTICO_CARPETA_EXPORTACION'] ?? '').trim();
     if (indicada !== '') {
       const carpeta = path.resolve(indicada);
-      persistencia.guardarConfiguracion({ carpetaExportacion: carpeta });
+      const actual = persistencia.cargarConfiguracion();
+      persistencia.guardarConfiguracion({ ...actual, carpetaExportacion: carpeta });
       return carpeta;
     }
   }

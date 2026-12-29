@@ -1,10 +1,17 @@
 // Lista tabular de stands: ordenación por cabecera, selección de filas y sincronización con el mapa.
 import type { Stand } from '../shared/types';
-import { ETIQUETA_SALIDA } from '../shared/defaults';
+import { ETIQUETA_PRIORIDAD, ETIQUETA_SALIDA } from '../shared/defaults';
 import { designadoresIncompatibles } from '../shared/grplugin';
 import { escaparHtml } from './util';
 
-export type CampoOrden = 'designador' | 'rampa' | 'maxAcft' | 'salida' | 'incompatibilidades';
+export type CampoOrden =
+  | 'designador'
+  | 'rampa'
+  | 'maxAcft'
+  | 'salida'
+  | 'use'
+  | 'prioridad'
+  | 'incompatibilidades';
 
 export interface Orden {
   campo: CampoOrden;
@@ -24,9 +31,22 @@ export interface OpcionesLista {
   onOrdenar: (campo: CampoOrden) => void;
   onEditar: (id: string) => void;
   onEliminar: (id: string) => void;
+  onContextMenu: (id: string, evento: MouseEvent) => void;
 }
 
-const CAMPOS_ORDEN: readonly CampoOrden[] = ['designador', 'rampa', 'maxAcft', 'salida', 'incompatibilidades'];
+const CAMPOS_ORDEN: readonly CampoOrden[] = [
+  'designador',
+  'rampa',
+  'maxAcft',
+  'salida',
+  'use',
+  'prioridad',
+  'incompatibilidades',
+];
+
+function textoPrioridad(prioridad: number): string {
+  return prioridad > 0 ? `+${prioridad}` : String(prioridad);
+}
 
 export function esCampoOrden(valor: string | undefined): valor is CampoOrden {
   return valor !== undefined && (CAMPOS_ORDEN as readonly string[]).includes(valor);
@@ -64,6 +84,13 @@ export class ListaStands {
       if (id !== null) {
         this.opciones.onSeleccion(id, evento.ctrlKey || evento.metaKey, evento.shiftKey);
       }
+    });
+    // Botón derecho sobre una fila: menú para editar los stands seleccionados.
+    elementos.cuerpo.addEventListener('contextmenu', (evento) => {
+      const id = this.idDeFila(evento.target);
+      if (id === null) return;
+      evento.preventDefault();
+      this.opciones.onContextMenu(id, evento);
     });
     // Doble clic en una fila abre la edición del stand.
     elementos.cuerpo.addEventListener('dblclick', (evento) => {
@@ -149,11 +176,15 @@ export class ListaStands {
         ? escaparHtml(incompatibles.join(', '))
         : '<span class="vacio">—</span>';
     const tituloSalida = stand.salida === 'ambas' ? ' title="Salida autónoma y remolcada posibles"' : '';
+    const uso = stand.use !== '' ? escaparHtml(stand.use) : '<span class="vacio">—</span>';
+    const tituloPrioridad = ETIQUETA_PRIORIDAD[String(stand.priority)] ?? '';
     return `<tr data-id="${escaparHtml(stand.id)}" tabindex="0" aria-selected="${seleccionada}"${claseHtml}>
       <td class="col-designador">${escaparHtml(stand.designador)}</td>
       <td>${escaparHtml(stand.rampa || '—')}</td>
       <td>${escaparHtml(stand.maxAcft || '—')}</td>
       <td><span class="salida salida--${stand.salida}"${tituloSalida}>${ETIQUETA_SALIDA[stand.salida]}</span></td>
+      <td class="col-use">${uso}</td>
+      <td class="col-prioridad" title="${escaparHtml(tituloPrioridad)}">${textoPrioridad(stand.priority)}</td>
       <td class="col-incompat">${incompat}</td>
       <td class="col-acciones"><span class="acciones-fila"><button type="button" class="boton-editar" data-accion="editar" title="Editar stand (doble clic)" aria-label="Editar stand ${escaparHtml(stand.designador)}">✎</button><button type="button" class="boton-eliminar" data-accion="eliminar" title="Eliminar stand (Supr)" aria-label="Eliminar stand ${escaparHtml(stand.designador)}">✕</button></span></td>
     </tr>`;

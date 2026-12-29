@@ -354,11 +354,17 @@ Pensada para aplicar los mismos valores a muchos stands a la vez:
   marcadores visibles que quedan dentro del rectángulo y se abre el panel.
   Mientras el modo está activo el mapa no se arrastra para encuadrar; se sale
   pulsando otra vez el botón.
-- **Selección múltiple en la lista**: clic normal selecciona uno; `Ctrl`/`Cmd` +
-  clic añade o quita filas; `Mayús` + clic selecciona el rango entre el ancla y la
-  fila pulsada (en el orden y con los filtros actuales). La selección se
-  sincroniza con el mapa y el botón **Editar selección (N)** de la cabecera de la
-  lista abre el panel para las filas marcadas.
+- **Selección múltiple en la lista y en el mapa**: clic normal selecciona uno;
+  `Ctrl`/`Cmd` + clic añade o quita filas; `Mayús` + clic en la lista selecciona
+  el rango entre el ancla y la fila pulsada (en el orden y con los filtros
+  actuales) y `Mayús` + clic en el mapa añade el marcador a la selección. La
+  selección se sincroniza entre lista y mapa y el botón **Editar selección (N)**
+  de la cabecera de la lista abre el panel para los stands marcados.
+- **Menú contextual (botón derecho)**: con el botón derecho sobre un stand del
+  mapa o de la lista se abre un menú con **Editar stand(s) seleccionados**, que
+  abre el mismo panel de edición masiva. Si el stand pulsado no estaba
+  seleccionado, se selecciona solo; si ya estaba, se conserva toda la selección
+  múltiple.
 - **Panel de campos comunes** (solo se aplican los campos con su casilla
   marcada; los demás se conservan): `USE`, `WTC`, `PRIORITY`, `CALLSIGN`,
   Schengen (`schengen` en el modelo), `NOTADEP`, `WINGSPAN máximo`, `LENGTH
@@ -531,7 +537,7 @@ GRPlugin** con varios aeropuertos:
 El botón **Comprobar AIP de todos** lanza una comprobación de solo lectura de
 todos los aeropuertos con stands guardados (del catálogo o importados):
 
-- Si el aeropuerto tiene URL del AIP recordada (`aip-url.json`), descarga y
+- Si el aeropuerto tiene URL del AIP recordada (`data/urls-aip.json`), descarga y
   parsea sus documentos con el mismo parser y calcula la revisión con
   `calcularRevisionAip`, igual que una recarga normal, pero **sin guardar nada**
   (no escribe `stands.json`, `aip-original.json` ni la caché de pendientes).
@@ -567,10 +573,13 @@ AIP nuevo con el estado actual y con el último `aip-original.json`:
 
 - **Campos modificados** (solo si el AIP cambió el campo): `rampa`, `máx.
 aeronave`, `salida`, `incompatibilidades` y `posición` (lat/lon, con tolerancia
-~0,1 m). Si el valor actual coincide con el del AIP anterior, la casilla llega
-marcada. Si el usuario lo editó en la app (o el stand solo venía de GRPlugin y
-no hay AIP anterior), es un **conflicto**: se marca «editado en la app», la fila
-se resalta y la casilla llega sin marcar para no pisar la edición.
+~0,1 m). El valor AIP nuevo de cada campo es editable en el propio diálogo
+(rampa, máx. aeronave, salida, incompatibilidades, lat y lon); solo se envían
+los valores cambiados de los campos marcados. Si el valor actual coincide con el
+del AIP anterior, la casilla llega marcada. Si el usuario lo editó en la app (o
+el stand solo venía de GRPlugin y no hay AIP anterior), es un **conflicto**: se
+marca «editado en la app», la fila se resalta y la casilla llega sin marcar para
+no pisar la edición.
   - Un campo que el AIP no cambia nunca se lista, aunque la app tenga otro valor.
   - Los campos GRPlugin (USE, WTC, PRIORITY, BLOCKS...) no se comparan ni se
     tocan, salvo las medidas comunes de ancho, largo y alto, que se actualizan con
@@ -595,10 +604,11 @@ se resalta y la casilla llega sin marcar para no pisar la edición.
   ICAO o una medida en metros; con dos aeronaves se elige la mayor.
 
 El diálogo muestra una fila por stand; cada cambio indica el valor actual de la
-app y el del AIP nuevo con etiquetas «App» y «AIP» (prevalece el AIP). Permite
-marcar/desmarcar cada cambio y editar los datos de los stands nuevos antes de
-importarlos, «Marcar todo» y «Desmarcar todo», y muestra cuántos cambios hay
-marcados. «Aplicar seleccionados» guarda
+app y el del AIP nuevo con etiquetas «App» y «AIP» (prevalece el AIP). El valor
+AIP nuevo se puede editar antes de aplicar y, si se cambia, se usa el valor
+editado. Permite marcar/desmarcar cada cambio y editar los datos de los stands
+nuevos antes de importarlos, «Marcar todo» y «Desmarcar todo», y muestra cuántos
+cambios hay marcados. «Aplicar seleccionados» guarda
 `stands.json` y `aip-original.json` (el `aipOriginal` de cada stand pasa a ser
 el del AIP nuevo), borra el pendiente de la caché y escribe una línea JSONL en
 `logs/cambios.log` con los campos aplicados, altas, bajas y descartados. Si la
@@ -651,9 +661,10 @@ PDC de LEMD (413 stands) se compara con el estado existente sin bajas falsas.
   mínimo) y **`LIMITS` mutuos** (A y B se limitan entre sí; se avisa una vez).
   No se miden solapes geométricos.
 - **Recordar URL del AIP y recargar**: al cargar el AIP desde URL se guardan las
-  URL en `data/{ICAO}/aip-url.json`. El diálogo de URL se abre con ellas y
-  **Recargar AIP** vuelve a cargarlas con un clic (si no hay URL recordadas queda
-  deshabilitado). El reset conserva estas URL.
+  URL en `data/urls-aip.json` por aeropuerto. El diálogo de URL se abre con ellas
+  (también al escribir el ICAO) y **Recargar AIP** vuelve a cargarlas con un clic
+  (si no hay URL recordadas queda deshabilitado). El reset y la eliminación del
+  aeropuerto conservan estas URL.
 - **Restaurar originales AIP/GRPlugin**: el editor muestra los campos que
   difieren del original, agrupados por fuente (AIP y GRPlugin), con
   **Restaurar** por campo o por fuente. En la barra superior, **Restaurar
@@ -796,14 +807,14 @@ standdeck/
     aircraft-db.json         base de datos FAA de características de aeronaves (indexada por ICAO)
     aircraft-db.version.json versión local: fecha "Last updated", URL, ETag y Last-Modified
     aircraft-db.postponed.json  versión que el usuario pospuso (no volver a avisar)
-    configuracion.json       configuración global: carpeta de exportación elegida
+    configuracion.json       configuración global: carpeta de exportación y últimas carpetas de GRPlugin y AIP
     aeropuertos.json         nombre, FIR y alta manual de los aeropuertos ({ICAO}: {{ nombre?, fir?, anadido? }})
+    urls-aip.json            últimas URL del AIP por aeropuerto (se conservan al eliminar el aeropuerto)
     {ICAO}/
       stands.json            estado actual (editado)
       aip-original.json      último parseo AIP (solo lectura)
       grplugin-original.json último GRPlugin importado por designador
       grplugin-global.json   GROUP y STANDLIST del GRPlugin importado
-      aip-url.json           últimas URL del AIP usadas al cargar (para Recargar AIP)
       historial/             copias automáticas previas a cada guardado (*.json, máx. 20)
       historial-movimientos.json  histórico de guardados, deshechos y restauraciones (máx. 200)
   cache/

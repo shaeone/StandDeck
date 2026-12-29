@@ -1,9 +1,11 @@
 // Diálogo de revisión de cambios al recargar el AIP (Fase 3.5) y resumen de la
 // importación inicial. Muestra los campos modificados, los stands nuevos y los
-// que desaparecen del AIP, permite editar los stands nuevos antes de importarlos
-// y aplica solo lo que el usuario marque.
+// que desaparecen del AIP, permite editar los valores AIP y los stands nuevos
+// antes de aplicarlos e importa solo lo que el usuario marque.
 import type {
+  CambioCampoAip,
   CampoAip,
+  EdicionCampoAip,
   EdicionStandAip,
   RevisionAip,
   SeleccionRevisionAip,
@@ -35,6 +37,34 @@ function opcionesSalida(seleccionada: StandAIP['salida']): string {
   ).join('');
 }
 
+function salidaDeEtiqueta(etiqueta: string): StandAIP['salida'] {
+  return SALIDAS.find((salida) => ETIQUETA_SALIDA[salida] === etiqueta) ?? 'desconocida';
+}
+
+// Control editable del valor AIP de un campo modificado.
+function controlCambioAip(id: string, designador: string, cambio: CambioCampoAip): string {
+  const datos = `data-edicion-campo="${cambio.campo}" data-id="${escaparHtml(id)}"`;
+  const aria = `aria-label="${escaparHtml(`${cambio.etiqueta} del stand ${designador} (valor AIP)`)}"`;
+  if (cambio.campo === 'salida') {
+    return `<select ${datos} class="revision-entrada revision-entrada--cambio" ${aria}>${opcionesSalida(salidaDeEtiqueta(cambio.nuevo))}</select>`;
+  }
+  if (cambio.campo === 'posicion') {
+    const [lat = '', lon = ''] = cambio.nuevo.split(',').map((parte) => parte.trim());
+    return `<span class="revision-cambio__posicion">
+      <input type="number" step="any" ${datos} data-posicion="lat" class="revision-entrada revision-entrada--coord" value="${escaparHtml(lat)}" ${aria} autocomplete="off" />
+      <input type="number" step="any" ${datos} data-posicion="lon" class="revision-entrada revision-entrada--coord" value="${escaparHtml(lon)}" ${aria} autocomplete="off" />
+    </span>`;
+  }
+  const ancho =
+    cambio.campo === 'maxAcft'
+      ? 'revision-entrada--max'
+      : cambio.campo === 'incompatibilidades'
+        ? 'revision-entrada--incomp'
+        : 'revision-entrada--corta';
+  const placeholder = cambio.campo === 'maxAcft' ? ' placeholder="ICAO o metros"' : '';
+  return `<input type="text" ${datos} class="revision-entrada revision-entrada--cambio ${ancho}" value="${escaparHtml(cambio.nuevo)}"${placeholder} ${aria} autocomplete="off" />`;
+}
+
 // Fila editable de un stand nuevo en el resumen de la importación.
 function filaAlta(aip: StandAIP): string {
   const designador = escaparHtml(aip.designador);
@@ -59,6 +89,8 @@ export class DialogoRevision {
   private readonly botonAplicar: HTMLButtonElement;
   private alAplicar: ((seleccion: SeleccionRevisionAip) => void) | null = null;
   private alCancelar: (() => void) | null = null;
+  private altasOriginales = new Map<string, StandAIP>();
+  private cambiosOriginales = new Map<string, CambioCampoAip>();
 
   constructor(dialogo: HTMLDialogElement) {
     this.dialogo = dialogo;
@@ -101,6 +133,12 @@ export class DialogoRevision {
     this.alAplicar = acciones.alAplicar;
     this.alCancelar = acciones.alCancelar;
     this.mostrarError(null);
+    this.altasOriginales = new Map(revision.altas.map((aip) => [aip.designador, aip]));
+    this.cambiosOriginales = new Map(
+      revision.modificados.flatMap((modificado) =>
+        modificado.cambios.map((cambio) => [`${modificado.id}\u0000${cambio.campo}`, cambio] as const),
+      ),
+    );
 
     const importacionInicial =
       revision.standsActuales === 0 &&
@@ -123,19 +161,22 @@ export class DialogoRevision {
               const aviso = cambio.conflicto
                 ? ' <span class="revision-aviso" title="El valor actual no viene del AIP anterior. Márcalo solo si quieres sustituirlo por el del AIP nuevo.">editado en la app</span>'
                 : '';
-              return `<label class="revision-cambio${cambio.conflicto ? ' revision-cambio--conflicto' : ''}">
-                <input type="checkbox" data-tipo="campo" data-id="${escaparHtml(modificado.id)}" data-campo="${cambio.campo}" data-stand="${escaparHtml(modificado.designador)}"${cambio.conflicto ? '' : ' checked'} aria-label="Aplicar ${escaparHtml(cambio.etiqueta)} del stand ${escaparHtml(modificado.designador)}" />
-                <span class="revision-campo">${escaparHtml(cambio.etiqueta)}:</span>
-                <span class="revision-valor-grupo" title="Valor actual en la app">
-                  <span class="revision-etiqueta">App</span>
-                  <span class="revision-valor">${valorHtml(cambio.actual)}</span>
-                </span>
+              const idCasilla = `revision-campo-${escaparHtml(modificado.id)}-${cambio.campo}`;
+              return `<div class="revision-cambio${cambio.conflicto ? ' revision-cambio--conflicto' : ''}" data-cambio-id="${escaparHtml(modificado.id)}" data-cambio-campo="${cambio.campo}">
+                <input type="checkbox" id="${idCasilla}" data-tipo="campo" data-id="${escaparHtml(modificado.id)}" data-campo="${cambio.campo}" data-stand="${escaparHtml(modificado.designador)}"${cambio.conflicto ? '' : ' checked'} aria-label="Aplicar ${escaparHtml(cambio.etiqueta)} del stand ${escaparHtml(modificado.designador)}" />
+                <label class="revision-cambio__etiqueta" for="${idCasilla}">
+                  <span class="revision-campo">${escaparHtml(cambio.etiqueta)}:</span>
+                  <span class="revision-valor-grupo" title="Valor actual en la app">
+                    <span class="revision-etiqueta">App</span>
+                    <span class="revision-valor">${valorHtml(cambio.actual)}</span>
+                  </span>
+                </label>
                 <span class="revision-flecha" aria-hidden="true">→</span>
-                <span class="revision-valor-grupo" title="Valor del AIP nuevo (prevalece)">
+                <span class="revision-valor-grupo" title="Valor del AIP nuevo (editable; prevalece sobre el de la app)">
                   <span class="revision-etiqueta revision-etiqueta--aip">AIP</span>
-                  <span class="revision-valor revision-valor--nuevo">${valorHtml(cambio.nuevo)}</span>
+                  ${controlCambioAip(modificado.id, modificado.designador, cambio)}
                 </span>${aviso}
-              </label>`;
+              </div>`;
             })
             .join('');
           return `<tr class="revision-fila${filaConflicto ? ' revision-fila--conflicto' : ''}">
@@ -145,9 +186,9 @@ export class DialogoRevision {
         })
         .join('');
       partes.push(`<h3>Campos modificados (${totalCampos} en ${revision.modificados.length} stands)</h3>
-        <p class="dialogo__pista">Una línea por stand. Marca cada cambio que quieras aplicar: a la izquierda el valor actual en la app y a la derecha el del AIP nuevo, que prevalece.</p>
+        <p class="dialogo__pista">Una línea por stand. Marca cada cambio que quieras aplicar y, si hace falta, edita el valor del AIP nuevo (a la izquierda tienes el valor actual de la app).</p>
         <table class="revision-tabla">
-          <thead><tr><th>Stand</th><th>Cambios (App → AIP nuevo; prevalece el AIP)</th></tr></thead>
+          <thead><tr><th>Stand</th><th>Cambios (App → AIP nuevo editable; prevalece el AIP)</th></tr></thead>
           <tbody>${filas}</tbody>
         </table>`);
     }
@@ -311,6 +352,53 @@ export class DialogoRevision {
     };
   }
 
+  // Valida y devuelve el valor editado de un campo modificado, o null si el
+  // valor no es válido (deja el error visible en el diálogo).
+  private leerEdicionCampo(
+    contenedor: HTMLElement,
+    id: string,
+    designador: string,
+    campo: CampoAip,
+  ): EdicionCampoAip | null {
+    const controles = [
+      ...contenedor.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-edicion-campo]'),
+    ];
+    let valor = '';
+    if (campo === 'posicion') {
+      const latTexto = (contenedor.querySelector<HTMLInputElement>('[data-posicion="lat"]')?.value ?? '')
+        .trim()
+        .replace(',', '.');
+      const lonTexto = (contenedor.querySelector<HTMLInputElement>('[data-posicion="lon"]')?.value ?? '')
+        .trim()
+        .replace(',', '.');
+      const lat = Number(latTexto);
+      const lon = Number(lonTexto);
+      if (latTexto === '' || !Number.isFinite(lat) || lat < -90 || lat > 90) {
+        this.mostrarError(`Latitud no válida para el stand ${designador}: debe estar entre -90 y 90.`);
+        return null;
+      }
+      if (lonTexto === '' || !Number.isFinite(lon) || lon < -180 || lon > 180) {
+        this.mostrarError(`Longitud no válida para el stand ${designador}: debe estar entre -180 y 180.`);
+        return null;
+      }
+      valor = `${lat}, ${lon}`;
+    } else {
+      const control = controles[0];
+      valor = (control?.value ?? '').trim();
+      if (campo === 'maxAcft' && valor !== '' && normalizarMaxAcft(valor, null).valor === '') {
+        this.mostrarError(
+          `Máx. aeronave del stand ${designador} no válido: «${valor}». Escribe un código ICAO o una medida en metros.`,
+        );
+        return null;
+      }
+      if (campo === 'salida' && !SALIDAS.includes(valor as EdicionStandAip['salida'])) {
+        this.mostrarError(`Salida no válida para el stand ${designador}.`);
+        return null;
+      }
+    }
+    return { id, campo, valor };
+  }
+
   private confirmar(): void {
     this.mostrarError(null);
     const campos = new Map<string, CampoAip[]>();
@@ -322,6 +410,36 @@ export class DialogoRevision {
       if (id === '' || campo === undefined) continue;
       campos.set(id, [...(campos.get(id) ?? []), campo]);
     }
+
+    // Ediciones de los valores AIP de campos modificados (solo si el cambio está marcado).
+    const edicionesCampos: EdicionCampoAip[] = [];
+    for (const contenedor of this.contenido.querySelectorAll<HTMLElement>('[data-cambio-id]')) {
+      const casilla = contenedor.querySelector<HTMLInputElement>('input[data-tipo="campo"]');
+      if (casilla === null || !casilla.checked) continue;
+      const id = contenedor.dataset['cambioId'] ?? '';
+      const campo = contenedor.dataset['cambioCampo'] as CampoAip | undefined;
+      if (id === '' || campo === undefined) continue;
+      const cambio = this.cambiosOriginales.get(`${id}\u0000${campo}`);
+      if (cambio === undefined) continue;
+      const designador = casilla.dataset['stand'] ?? '';
+      const edicion = this.leerEdicionCampo(contenedor, id, designador, campo);
+      if (edicion === null) return;
+      if (campo === 'posicion') {
+        const [latOriginal = NaN, lonOriginal = NaN] = cambio.nuevo
+          .split(',')
+          .map((parte) => Number(parte.trim()));
+        const [latEditada = NaN, lonEditada = NaN] = edicion.valor
+          .split(',')
+          .map((parte) => Number(parte.trim()));
+        if (latEditada === latOriginal && lonEditada === lonOriginal) continue;
+      } else {
+        const valorOriginal =
+          campo === 'salida' ? salidaDeEtiqueta(cambio.nuevo) : cambio.nuevo.trim();
+        if (edicion.valor === valorOriginal) continue;
+      }
+      edicionesCampos.push(edicion);
+    }
+
     const casillasAltas = [
       ...this.contenido.querySelectorAll<HTMLInputElement>('input[data-tipo="alta"]:checked'),
     ];
@@ -330,6 +448,18 @@ export class DialogoRevision {
     for (const casilla of casillasAltas) {
       const edicion = this.leerEdicionAlta(casilla);
       if (edicion === null) return;
+      const original = this.altasOriginales.get(edicion.designador);
+      if (
+        original !== undefined &&
+        edicion.rampa === original.rampa &&
+        edicion.maxAcft === original.maxAcft &&
+        edicion.salida === original.salida &&
+        edicion.incompatibilidades.join('\u0000') === original.incompatibilidades.join('\u0000') &&
+        edicion.lat === original.lat &&
+        edicion.lon === original.lon
+      ) {
+        continue;
+      }
       ediciones.push(edicion);
     }
     const bajas = [
@@ -350,6 +480,7 @@ export class DialogoRevision {
       altas,
       bajas,
       ediciones,
+      edicionesCampos,
     });
   }
 }
