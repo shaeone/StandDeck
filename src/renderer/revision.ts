@@ -222,6 +222,18 @@ export class DialogoRevision {
       );
     }
 
+    const incongruencias = revision.incongruencias ?? [];
+    if (incongruencias.length > 0) {
+      const items = incongruencias
+        .map(
+          (incongruencia) => `<li><strong>${escaparHtml(incongruencia.designador)}</strong> · ${escaparHtml(incongruencia.campo)}: AIP «${escaparHtml(incongruencia.aip)}» / GRPlugin «${escaparHtml(incongruencia.grplugin)}». ${escaparHtml(incongruencia.nota)}</li>`,
+        )
+        .join('');
+      partes.push(`<h3>Incongruencias entre el AIP y el GRPlugin (${incongruencias.length})</h3>
+        <p class="dialogo__pista">El AIP y el GRPlugin guardado no coinciden en estos datos. Al aplicar la revisión prevalece lo que indica el AIP.</p>
+        <ul class="revision-lista-simple">${items}</ul>`);
+    }
+
     const totalNoDescifrables = revision.noDescifrables.length;
     if (totalNoDescifrables > 0) {
       const items = revision.noDescifrables
@@ -262,12 +274,19 @@ export class DialogoRevision {
           ? ' Además, se ha ajustado u omitido <strong>1</strong> valor de MAX ACFT (ver detalle).'
           : ` Además, se han ajustado u omitido <strong>${totalAjustesMax}</strong> valores de MAX ACFT (ver detalle).`;
 
+    const notaIncongruencias =
+      incongruencias.length === 0
+        ? ''
+        : incongruencias.length === 1
+          ? ' Además, hay <strong>1</strong> incongruencia entre el AIP y el GRPlugin (prevalece el AIP).'
+          : ` Además, hay <strong>${incongruencias.length}</strong> incongruencias entre el AIP y el GRPlugin (prevalece el AIP).`;
+
     const textoResumen = importacionInicial
-      ? `El AIP de <strong>${escaparHtml(revision.icao)}</strong> tiene <strong>${revision.standsAip}</strong> stands nuevos. Puedes editar sus datos antes de importarlos; desmarca los que no quieras importar.${notaNoDescifrables}${notaAjustesMax} Todavía no se ha modificado nada.`
+      ? `El AIP de <strong>${escaparHtml(revision.icao)}</strong> tiene <strong>${revision.standsAip}</strong> stands nuevos. Puedes editar sus datos antes de importarlos; desmarca los que no quieras importar.${notaNoDescifrables}${notaAjustesMax}${notaIncongruencias} Todavía no se ha modificado nada.`
       : `El AIP de <strong>${escaparHtml(revision.icao)}</strong> tiene ${revision.standsAip} stands; hay
         ${revision.standsActuales} guardados. Se han detectado <strong>${totalCampos}</strong> campos modificados
         en ${revision.modificados.length} stands, <strong>${revision.altas.length}</strong> stands nuevos y
-        <strong>${revision.bajas.length}</strong> que desaparecen del AIP.${notaNoDescifrables}${notaAjustesMax} Todavía no se ha modificado nada.`;
+        <strong>${revision.bajas.length}</strong> que desaparecen del AIP.${notaNoDescifrables}${notaAjustesMax}${notaIncongruencias} Todavía no se ha modificado nada.`;
 
     this.contenido.innerHTML = `
       <p id="revision-resumen" class="dialogo__texto">${textoResumen}</p>

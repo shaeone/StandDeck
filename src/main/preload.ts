@@ -10,6 +10,7 @@ import type {
   EntradaHistorial,
   EstrategiaFusion,
   MovimientoHistorial,
+  PrevisualizacionGrPlugin,
   ResultadoCarga,
   ResultadoCargaAip,
   ResultadoComprobacionAipTodos,
@@ -61,6 +62,8 @@ const api: ApiStandDeck = {
   cargarAipArchivo: (icao) =>
     ipcRenderer.invoke('aip:cargar-archivo', icao) as Promise<ResultadoCargaAip | null>,
   importarGrPlugin: () => ipcRenderer.invoke('grplugin:importar') as Promise<AnalisisGrPlugin | null>,
+  previsualizarGrPlugin: (idAnalisis, icaos, estrategia: EstrategiaFusion) =>
+    ipcRenderer.invoke('grplugin:previsualizar', idAnalisis, icaos, estrategia) as Promise<PrevisualizacionGrPlugin>,
   aplicarGrPlugin: (idAnalisis, icaos, estrategia: EstrategiaFusion) =>
     ipcRenderer.invoke('grplugin:aplicar', idAnalisis, icaos, estrategia) as Promise<ResultadoImportacion>,
   guardarStands: (icao, stands, motivo) =>

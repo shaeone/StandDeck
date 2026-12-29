@@ -251,10 +251,14 @@ nada directamente**:
   editable (rampa, máx. aeronave, salida, incompatibilidades, lat y lon) antes
   de aplicar; si lo cambias, se guarda el valor editado.
 - Si un campo lo habías editado tú, aparece como **conflicto**: la casilla llega
-  desmarcada para no pisar tu edición.
+  desmarcada para no pisar tu edición. Si el stand solo venía de GRPlugin no es
+  un conflicto: el AIP prevalece y los cambios llegan marcados.
 - Los campos GRPlugin (USE, WTC, PRIORITY, BLOCKS…) no se comparan ni se
-  tocan. Las medidas comunes de ancho, largo y alto sí se actualizan, con el
-  valor mayor y un aviso si difieren.
+  tocan. Las medidas comunes de ancho, largo y alto sí se actualizan con el
+  valor del AIP y un aviso si difieren.
+- Las **incongruencias** con el GRPlugin guardado (posición, incompatibilidades,
+  medidas y stands que solo existen en GRPlugin) se listan en el diálogo. Al
+  aplicar prevalece el AIP; los stands que solo existen en GRPlugin se conservan.
 - Marca o desmarca los cambios, usa **Marcar todo** / **Desmarcar todo** y
   pulsa **Aplicar seleccionados**. **Cancelar** (o Esc) descarta la revisión.
 - Si no hay cambios, se actualiza `aip-original.json` y se avisa.
@@ -269,32 +273,42 @@ vuelve a cargar las últimas URL válidas guardadas para el aeropuerto.
    número de bloques de cada uno.
 3. Marca los aeropuertos que quieras importar y elige la estrategia:
    - **Fusionar**: actualiza los stands existentes y añade los nuevos.
-   - **Reemplazar**: sustituye todos los stands del aeropuerto por los del
-     fichero.
+   - **Reemplazar**: sustituye los datos GRPlugin de los stands por los del
+     fichero y añade los nuevos. Conserva los stands y datos del AIP.
    - **Solo añadir nuevos**: añade los que no existían y no toca los demás.
-4. Pulsa **Importar**. Si hay errores o avisos, se listan con su línea e ICAO.
+4. El diálogo muestra el **listado de cambios** por stand (nuevos,
+   actualizados con sus campos, ignorados y eliminados) y las **incongruencias**
+   con el AIP guardado, si las hay. Al importar prevalece siempre el AIP.
+5. Pulsa **Importar**. Si hay errores o avisos, se listan con su línea e ICAO.
 
 Detalles importantes:
 
 - Los campos ausentes en el bloque no sobrescriben los valores existentes.
 - `BLOCKS` sin umbral se guardan como **Incompatibilidades**. `BLOCKS` con
-  umbral y `LIMITS` se guardan aparte, en sus listas del editor.
+  umbral y `LIMITS` se guardan aparte, en sus listas del editor. Si el AIP tiene
+  incompatibilidades, prevalecen las del AIP.
 - `GROUP` y `STANDLIST` se guardan por aeropuerto y se vuelven a escribir al
   exportar.
 - Al importar sobre datos existentes se comparan `WINGSPAN`, `LENGTH` y
-  `HEIGHT`: si las dos fuentes tienen valor y difieren, **prevalece el mayor** y
-  se avisa en el registro, en un aviso flotante y en el log.
+  `HEIGHT`: si las dos fuentes tienen valor y difieren, **prevalece el AIP** y
+  se avisa como incongruencia en el diálogo, en el registro, en un aviso
+  flotante y en el log.
 - Si la importación falla a mitad, se revierte lo ya escrito.
 
 ## 7. Consultar, filtrar y buscar
 
-- **Filtros de la cabecera de la lista**: rampa, máx. aeronave, salida,
-  Schengen, admite WTC, admite USE, prioridad exacta, CALLSIGN (contiene el
-  texto, sin distinguir mayúsculas) y NOTADEP (igual). Afectan a la vez a la
-  tabla y al mapa. **Limpiar** los quita todos.
-- **Buscador «Ir a designador…»**: escribe un designador para seleccionarlo y
-  centrarlo. `Enter` recorre las coincidencias siguientes y `Ctrl/Cmd+F` enfoca
-  el buscador.
+- **Filtros de la cabecera de la lista**: designador (buscador de la cabecera),
+  rampa, máx. aeronave, salida, Schengen, admite WTC, admite USE, prioridad
+  exacta, CALLSIGN y NOTADEP. Afectan a la vez a la tabla y al mapa.
+  **Limpiar** los quita todos.
+- **Designador, CALLSIGN y NOTADEP con comodines**: sin `*` buscan los que
+  contienen el texto (por ejemplo `T`). Con `*` el patrón cubre el valor
+  completo: `*A` muestra los terminados en A, `3*` los que empiezan por 3
+  (3x–3xx) y cada `*` extra exige un carácter más, así que `3**` muestra solo
+  los `3xx`. Las comas separan alternativas (por ejemplo `AEA,VLG`). En
+  CALLSIGN y NOTADEP el patrón se compara con cada elemento de la lista.
+- **Buscador de designador**: es un filtro más; `Enter` selecciona y centra el
+  primer stand visible y `Ctrl/Cmd+F` enfoca el filtro.
 - **Mapa temático**: el selector de la leyenda permite «Según filtro activo» o
   un tema explícito (salida, Schengen, prioridad, WTC, USE). Los marcadores se
   colorean por ese campo y la leyenda solo muestra las categorías visibles.
@@ -589,8 +603,8 @@ ICAO. La exportación conjunta (`GRpluginStands-*.txt` y
 | Eliminar el stand seleccionado | `Supr` |
 | Deshacer el último cambio guardado | `Ctrl/Cmd+Z` fuera de diálogos y campos de texto |
 | Deshacer un cambio del formulario | `Ctrl/Cmd+Z` dentro del editor |
-| Enfocar el buscador de designador | `Ctrl/Cmd+F` |
-| Recorrer coincidencias del buscador | `Enter` |
+| Enfocar el filtro de designador | `Ctrl/Cmd+F` |
+| Seleccionar y centrar el primer stand visible del filtro | `Enter` |
 | Ancho de la tabla | Arrastra el divisor, o fléchas / `Inicio` / `Fin` con el divisor enfocado (`Mayús` = 64 px); doble clic restablece 540 px |
 | Sugerencias de aeronave | Flechas arriba/abajo, `Enter` para elegir, `Esc` para cerrar |
 | Confirmar diálogos | `Enter` en el botón activo; `Esc` cancela |

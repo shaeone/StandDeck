@@ -9,6 +9,8 @@ import type {
   DatosGlobalesGrPlugin,
   EstrategiaFusion,
   LineaStandlist,
+  PrevisualizacionGrPlugin,
+  PrevisualizacionIcao,
   ResultadoImportacion,
   ResultadoImportacionIcao,
   Stand,
@@ -121,13 +123,18 @@ export async function importarGrPluginDesdeArchivo(rutaIndicada?: string): Promi
   };
 }
 
-// Aplica la estrategia elegida a los aeropuertos seleccionados de un análisis previo.
-// Si falla la persistencia de algún aeropuerto, se revierte lo ya escrito.
-export function aplicarGrPlugin(
+interface AnalisisSeleccionado {
+  analisis: AnalisisInterno;
+  seleccion: string[];
+  estrategia: EstrategiaFusion;
+}
+
+// Valida el análisis pendiente, los aeropuertos marcados y la estrategia.
+function resolverSeleccion(
   idAnalisis: unknown,
   icaosSeleccionados: unknown,
   estrategia: unknown,
-): ResultadoImportacion {
+): AnalisisSeleccionado {
   if (typeof idAnalisis !== 'string') throw new Error('Análisis GRPlugin no válido');
   if (!Array.isArray(icaosSeleccionados)) throw new Error('Lista de aeropuertos no válida');
   if (!esEstrategia(estrategia)) throw new Error(`Estrategia de fusión no válida: ${String(estrategia)}`);
@@ -146,6 +153,47 @@ export function aplicarGrPlugin(
   if (seleccion.length === 0) {
     throw new Error('Selecciona al menos un aeropuerto presente en el fichero GRPlugin');
   }
+  return { analisis, seleccion, estrategia };
+}
+
+// Calcula, sin modificar datos, el listado de cambios e incongruencias que se
+// verán al importar un GRPlugin sobre los aeropuertos y la estrategia marcados.
+export function previsualizarGrPlugin(
+  idAnalisis: unknown,
+  icaosSeleccionados: unknown,
+  estrategia: unknown,
+): PrevisualizacionGrPlugin {
+  const resuelto = resolverSeleccion(idAnalisis, icaosSeleccionados, estrategia);
+  const db = cargarAircraftDbLocal();
+  const porIcao: PrevisualizacionIcao[] = [];
+  for (const codigo of resuelto.seleccion) {
+    const actuales = persistencia.cargarStands(codigo) ?? [];
+    const entradas = resuelto.analisis.porIcao.get(codigo) ?? [];
+    const fusion = fusionarGrPlugin(actuales, entradas, resuelto.estrategia, () => '', db);
+    porIcao.push({
+      icao: codigo,
+      nuevos: fusion.nuevos,
+      actualizados: fusion.actualizados,
+      ignorados: fusion.ignorados,
+      eliminados: fusion.eliminados,
+      cambios: fusion.cambios,
+      incongruencias: fusion.incongruencias,
+    });
+  }
+  return { estrategia: resuelto.estrategia, porIcao };
+}
+
+// Aplica la estrategia elegida a los aeropuertos seleccionados de un análisis previo.
+// Si falla la persistencia de algún aeropuerto, se revierte lo ya escrito.
+export function aplicarGrPlugin(
+  idAnalisis: unknown,
+  icaosSeleccionados: unknown,
+  estrategia: unknown,
+): ResultadoImportacion {
+  const resuelto = resolverSeleccion(idAnalisis, icaosSeleccionados, estrategia);
+  const analisis = resuelto.analisis;
+  const seleccion = resuelto.seleccion;
+  const estrategiaAplicada = resuelto.estrategia;
 
   // Se lee el estado previo de todos los aeropuertos antes de escribir nada.
   const previos = new Map<string, EstadoPrevioIcao>();
@@ -166,16 +214,17 @@ export function aplicarGrPlugin(
       const previo = previos.get(codigo) ?? { stands: null, grplugin: null, globales: null };
       const actuales = previo.stands ?? [];
       const entradas = analisis.porIcao.get(codigo) ?? [];
-      const fusion = fusionarGrPlugin(actuales, entradas, estrategia, randomUUID, db);
+      const fusion = fusionarGrPlugin(actuales, entradas, estrategiaAplicada, () => randomUUID(), db);
       avisosImportacion.push(...fusion.avisos);
 
-      persistencia.guardarStands(codigo, fusion.stands, `Importar GRPlugin (${estrategia}: ${analisis.fichero})`);
+      persistencia.guardarStands(codigo, fusion.stands, `Importar GRPlugin (${estrategiaAplicada}: ${analisis.fichero})`);
       procesados.push(codigo);
 
       const originales = fusionarOriginalesGrPlugin(
         previo.grplugin ?? [],
         fusion.aplicados,
-        estrategia === 'reemplazar',
+        estrategiaAplicada === 'reemplazar',
+        fusion.conservarOriginales,
       );
       persistencia.guardarGrpluginOriginal(codigo, originales);
 
@@ -185,7 +234,7 @@ export function aplicarGrPlugin(
         analisis.grupos,
         analisis.standlists,
         codigo,
-        estrategia === 'reemplazar',
+        estrategiaAplicada === 'reemplazar',
       );
       if (globales !== null) persistencia.guardarGrpluginGlobal(codigo, globales);
 
@@ -200,12 +249,18 @@ export function aplicarGrPlugin(
         ...analisis.errores.filter((aviso) => aviso.icao === codigo).map((aviso) => `ERROR GRPlugin: ${aviso.mensaje}`),
         ...analisis.avisos.filter((aviso) => aviso.icao === codigo).map((aviso) => `AVISO GRPlugin: ${aviso.mensaje}`),
         ...fusion.avisos.map((aviso) => `AVISO medidas: ${aviso.mensaje}`),
+        ...fusion.incongruencias.map(
+          (incongruencia) =>
+            `INCONGRUENCIA (prevalece el AIP): stand ${incongruencia.designador}, ${incongruencia.campo}: ` +
+            `AIP «${incongruencia.aip}» / GRPlugin «${incongruencia.grplugin}».`,
+        ),
       ];
       const MAX_INCIDENCIAS_LOG = 300;
       persistencia.registrarLogParseo(codigo, [
-        `Importación GRPlugin (${analisis.fichero}) con estrategia "${estrategia}": ` +
+        `Importación GRPlugin (${analisis.fichero}) con estrategia "${estrategiaAplicada}": ` +
           `${fusion.nuevos} nuevos, ${fusion.actualizados} actualizados, ${fusion.ignorados} ignorados, ${fusion.eliminados} eliminados` +
-          `${fusion.avisos.length > 0 ? `, ${fusion.avisos.length} diferencias de medidas` : ''}.`,
+          `${fusion.avisos.length > 0 ? `, ${fusion.avisos.length} diferencias de medidas` : ''}` +
+          `${fusion.incongruencias.length > 0 ? `, ${fusion.incongruencias.length} incongruencias con el AIP (prevalece el AIP)` : ''}.`,
         ...incidencias.slice(0, MAX_INCIDENCIAS_LOG),
         ...(incidencias.length > MAX_INCIDENCIAS_LOG
           ? [`… y ${incidencias.length - MAX_INCIDENCIAS_LOG} avisos/errores más de este aeropuerto`]
@@ -231,7 +286,7 @@ export function aplicarGrPlugin(
     throw error;
   }
 
-  return { estrategia, porIcao, avisos: avisosImportacion };
+  return { estrategia: estrategiaAplicada, porIcao, avisos: avisosImportacion };
 }
 
 // Clave de una línea STANDLIST: mismo aeropuerto, callsigns y puntos.

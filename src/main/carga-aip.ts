@@ -9,6 +9,7 @@ import { fusionarDimensionesAipEnStands } from '../shared/aircraft-db';
 import { cargarAircraftDbLocal } from './aircraft-db';
 import { comprobarIcaoDocumento, detectarIcaoEnHtml, detectarIcaoEnNombre } from '../shared/coherencia';
 import { calcularRevisionAip, hayCambios } from '../shared/diff-aip';
+import { incongruenciasAlImportarAip } from '../shared/importacion';
 import { parsearAIPDetallado, type ResultadoParserAIP } from './parser-aip';
 import { esPdf, parsearAIPDesdePdf, type ResultadoParserPdf } from './parser-aip-pdf';
 import * as persistencia from './persistencia';
@@ -290,6 +291,13 @@ function procesarCargaAip(
       ? ` Medidas de ancho, largo y alto revisadas: ${medidas.modificados} stands con cambios, ${avisosMedidas.length} diferencias notificadas.`
       : '';
 
+    const incongruencias = incongruenciasAlImportarAip(standsActuales, parseo.stands, db);
+    const notaIncongruencias =
+      incongruencias.length === 0
+        ? ''
+        : incongruencias.length === 1
+          ? ' 1 incongruencia entre el AIP y el GRPlugin (prevalece el AIP).'
+          : ` ${incongruencias.length} incongruencias entre el AIP y el GRPlugin (prevalece el AIP).`;
     const aipPrevio = persistencia.cargarAipOriginal(codigo);
     const revision = calcularRevisionAip(
       codigo,
@@ -298,6 +306,7 @@ function procesarCargaAip(
       aipPrevio,
       parseo.noDescifrables,
       parseo.maxAcftAjustes,
+      incongruencias,
     );
     if (!hayCambios(revision)) {
       // Sin cambios: el AIP nuevo pasa a ser el original de referencia.
@@ -307,13 +316,17 @@ function procesarCargaAip(
         `El AIP de ${codigo} no tiene cambios respecto a los ${existentes.length} stands guardados.` +
         notaMedidasTexto +
         notaNoDescifrables +
-        notaMaxAcft;
+        notaMaxAcft +
+        notaIncongruencias;
       persistencia.registrarLogParseo(
         codigo,
         lineasDeLog(cabecera, resumen, avisosLog, [
           `Recarga de AIP sin cambios (${existentes.length} stands en estado). Se actualiza aip-original.json.`,
           ...notaMedidas,
           ...notaMaxAcftLog,
+          ...(incongruencias.length > 0
+            ? [`Incongruencias con el GRPlugin (prevalece el AIP): ${incongruencias.length}.`]
+            : []),
         ]),
       );
       return {
@@ -339,7 +352,8 @@ function procesarCargaAip(
       'Revisa y elige qué aplicar (o edita los stands nuevos antes de importarlos); el resto de datos AIP todavía no se ha modificado.' +
       notaMedidasTexto +
       notaNoDescifrables +
-      notaMaxAcft;
+      notaMaxAcft +
+      notaIncongruencias;
     persistencia.registrarLogParseo(
       codigo,
       lineasDeLog(cabecera, resumen, avisosLog, [
@@ -351,6 +365,9 @@ function procesarCargaAip(
           : `Documentos guardados en ${rutasPendientes.join(', ')}.`,
         ...notaMedidas,
         ...notaMaxAcftLog,
+        ...(incongruencias.length > 0
+          ? [`Incongruencias con el GRPlugin (prevalece el AIP): ${incongruencias.length}.`]
+          : []),
       ]),
     );
     return {
@@ -403,6 +420,7 @@ function procesarCargaAip(
     omitidos: 0,
     noDescifrables: [...parseo.noDescifrables],
     maxAcftAjustes: [...parseo.maxAcftAjustes],
+    incongruencias: [],
   };
   const idRevision = registrarRevisionAip(revision, parseo.stands);
   const mensaje =

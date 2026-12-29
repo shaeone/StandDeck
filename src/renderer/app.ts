@@ -29,7 +29,6 @@ import {
 } from '../shared/defaults';
 import { FILTROS_VACIOS, filtrarStands, type Filtros } from '../shared/filtros';
 import { buscarAeropuerto } from '../shared/aeropuertos';
-import { buscarStandsPorDesignador } from '../shared/busqueda';
 import { validarStand } from '../shared/edicion';
 import { designadoresIncompatibles } from '../shared/grplugin';
 import {
@@ -253,7 +252,6 @@ class Aplicacion {
   private readonly textoCarpetaExportacion: HTMLElement;
   private readonly botonCambiarCarpetaExportacion: HTMLButtonElement;
   private readonly buscadorDesignador: HTMLInputElement;
-  private readonly listaDesignadores: HTMLDataListElement;
   private readonly selectorTemaMapa: HTMLSelectElement;
   private readonly selectorTipoMapa: HTMLSelectElement;
   private readonly leyendaTitulo: HTMLElement;
@@ -274,8 +272,6 @@ class Aplicacion {
   private tipoMapa: TipoMapa = 'osm';
   private arrastrandoDivisor = false;
   private ultimaListaVisible: Stand[] = [];
-  private ultimoIdBuscado: string | null = null;
-  private ultimaBusqueda: { texto: string; ids: string[]; indice: number } | null = null;
   private configuracion: Configuracion = {
     carpetaExportacion: null,
     carpetaGrPlugin: null,
@@ -413,7 +409,6 @@ class Aplicacion {
       '#boton-cambiar-carpeta-exportacion',
     );
     this.buscadorDesignador = obtenerElemento<HTMLInputElement>('#buscador-designador');
-    this.listaDesignadores = obtenerElemento<HTMLDataListElement>('#lista-designadores');
     this.selectorTemaMapa = obtenerElemento<HTMLSelectElement>('#selector-tema-mapa');
     this.selectorTipoMapa = obtenerElemento<HTMLSelectElement>('#selector-tipo-mapa');
     this.leyendaTitulo = obtenerElemento('#leyenda-titulo');
@@ -609,12 +604,20 @@ class Aplicacion {
       this.guardarTipoMapa();
     });
     window.addEventListener('beforeunload', () => this.guardarTipoMapa());
-    this.buscadorDesignador.addEventListener('input', () => this.buscarDesignador());
+    this.buscadorDesignador.addEventListener('input', () => {
+      this.actualizarFiltros({ designador: this.buscadorDesignador.value });
+    });
+    // Enter selecciona y centra el primer stand visible con el filtro actual.
     this.buscadorDesignador.addEventListener('keydown', (evento) => {
-      if (evento.key === 'Enter') {
-        evento.preventDefault();
-        this.siguienteResultadoBusqueda();
-      }
+      if (evento.key !== 'Enter') return;
+      evento.preventDefault();
+      const primero = this.ultimaListaVisible[0];
+      if (primero === undefined) return;
+      this.estado.seleccionados = new Set([primero.id]);
+      this.estado.seleccionadoId = primero.id;
+      this.estado.anclaSeleccion = primero.id;
+      this.renderizar();
+      this.mapa.centrarEn(primero.id);
     });
     this.botonLimpiar.addEventListener('click', () => this.limpiarFiltros());
     this.botonCentrar.addEventListener('click', () => this.mapa.ajustarVista());
@@ -1021,20 +1024,7 @@ class Aplicacion {
       this.estado.filtros.prioridad === '' ? '' : String(this.estado.filtros.prioridad);
     this.filtroCallsign.value = this.estado.filtros.callsign;
     this.filtroNotAdep.value = this.estado.filtros.notAdep;
-    this.rellenarListaDesignadores(stands);
-  }
-
-  private rellenarListaDesignadores(stands: readonly Stand[]): void {
-    const designadores = [...new Set(stands.map((stand) => stand.designador))].sort((a, b) =>
-      a.localeCompare(b, 'es', { numeric: true, sensitivity: 'base' }),
-    );
-    const fragmento = document.createDocumentFragment();
-    for (const designador of designadores) {
-      const opcion = document.createElement('option');
-      opcion.value = designador;
-      fragmento.append(opcion);
-    }
-    this.listaDesignadores.replaceChildren(fragmento);
+    this.buscadorDesignador.value = this.estado.filtros.designador;
   }
 
   private async cargarAeropuerto(icao: string): Promise<void> {
@@ -1080,8 +1070,6 @@ class Aplicacion {
     }
     if (this.estado.modoMasivo) this.mapa.activarModoMasivo(false);
     this.buscadorDesignador.value = '';
-    this.ultimoIdBuscado = null;
-    this.ultimaBusqueda = null;
     this.estado = {
       ...this.estado,
       aeropuerto: icao,
@@ -1349,9 +1337,14 @@ class Aplicacion {
         return;
       }
 
-      this.dialogoGrPlugin.abrir(analisis, (icaos, estrategia) => {
-        void this.aplicarImportacion(analisis.id, icaos, estrategia);
-      });
+      this.dialogoGrPlugin.abrir(
+        analisis,
+        (icaos, estrategia) => {
+          void this.aplicarImportacion(analisis.id, icaos, estrategia);
+        },
+        (icaos, estrategia) =>
+          window.standdeck.previsualizarGrPlugin(analisis.id, icaos, estrategia),
+      );
     } catch (error) {
       const mensaje = mensajeDeError(error);
       this.registro.error(`No se pudo importar el fichero GRPlugin: ${mensaje}`);
@@ -2188,6 +2181,7 @@ class Aplicacion {
 
   private vaciarControlesFiltros(): void {
     for (const control of [
+      this.buscadorDesignador,
       this.filtroRampa,
       this.filtroMaxAcft,
       this.filtroSalida,
@@ -2271,55 +2265,6 @@ class Aplicacion {
     this.estado.anclaSeleccion = ids[0] ?? null;
     this.renderizar();
     this.registro.info(`${ids.length} stands visibles seleccionados (selección múltiple).`);
-  }
-
-  private buscarDesignador(): void {
-    const texto = this.buscadorDesignador.value;
-    if (texto.trim() === '') {
-      this.ultimaBusqueda = null;
-      this.ultimoIdBuscado = null;
-      return;
-    }
-    const coincidencias = buscarStandsPorDesignador(this.estado.stands, texto);
-    this.ultimaBusqueda = { texto, ids: coincidencias.map((stand) => stand.id), indice: 0 };
-    const stand = coincidencias[0];
-    if (stand !== undefined) this.irAStandBuscado(stand);
-  }
-
-  private siguienteResultadoBusqueda(): void {
-    const texto = this.buscadorDesignador.value;
-    if (texto.trim() === '') return;
-    let busqueda = this.ultimaBusqueda;
-    if (busqueda === null || busqueda.texto !== texto) {
-      const coincidencias = buscarStandsPorDesignador(this.estado.stands, texto);
-      busqueda = { texto, ids: coincidencias.map((stand) => stand.id), indice: 0 };
-      this.ultimaBusqueda = busqueda;
-    } else if (busqueda.ids.length > 0) {
-      busqueda.indice = (busqueda.indice + 1) % busqueda.ids.length;
-    }
-    const id = busqueda.ids[busqueda.indice];
-    const stand = this.estado.stands.find((candidato) => candidato.id === id);
-    if (stand !== undefined) this.irAStandBuscado(stand);
-    else this.toasts.mostrar(`Sin coincidencias para "${texto.trim()}"`, 'aviso', 3500);
-  }
-
-  private irAStandBuscado(stand: Stand): void {
-    if (this.estado.cargando) return;
-    this.salirModoGeometria();
-    const visible = filtrarStands([stand], this.estado.filtros).length > 0;
-    if (!visible) {
-      this.estado.filtros = { ...FILTROS_VACIOS };
-      this.vaciarControlesFiltros();
-    }
-    this.estado.seleccionados = new Set([stand.id]);
-    this.estado.seleccionadoId = stand.id;
-    this.estado.anclaSeleccion = stand.id;
-    this.renderizar();
-    this.mapa.centrarEn(stand.id);
-    if (this.ultimoIdBuscado !== stand.id) {
-      this.ultimoIdBuscado = stand.id;
-      this.registro.info(`Buscador: stand ${stand.designador} seleccionado.`);
-    }
   }
 
   // --- Salud del aeropuerto -------------------------------------------------

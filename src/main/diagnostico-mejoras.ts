@@ -78,7 +78,7 @@ export async function ejecutarDiagnosticoMejoras(
   );
   console.log(`[diagnostico:mejoras-seleccion] ${String(seleccion)}`);
 
-  // 2. Búsqueda rápida por designador (también limpia filtros si el stand está oculto).
+  // 2. Filtro de designador con comodines (se combina con el resto de filtros).
   const busqueda = await evaluar(
     ventana,
     `(() => {
@@ -86,22 +86,17 @@ export async function ejecutarDiagnosticoMejoras(
       if (!(input instanceof HTMLInputElement)) throw new Error('No existe el buscador');
       input.value = '';
       input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.getElementById('filtro-limpiar')?.click();
       const fila = document.querySelector('#lista-cuerpo tr');
       const designador = (fila?.querySelector('.col-designador')?.textContent ?? '').trim();
       if (designador === '') throw new Error('No hay fila para buscar');
-      const selectSchengen = document.getElementById('filtro-schengen');
-      if (!(selectSchengen instanceof HTMLSelectElement)) throw new Error('No existe filtro Schengen');
-      selectSchengen.value = 'non-schengen';
-      selectSchengen.dispatchEvent(new Event('change', { bubbles: true }));
       input.value = designador;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       const resultado = {
         designador,
-        seleccionada: (document.querySelector('#lista-cuerpo tr.seleccionada .col-designador')?.textContent ?? '').trim(),
-        marcadoresSeleccionados: document.querySelectorAll('.stand-marker--seleccionado').length,
-        filtroSchengenTrasBuscar: selectSchengen.value,
+        filasConDesignador: document.querySelectorAll('#lista-cuerpo tr').length,
         contador: (document.querySelector('#lista-contador')?.textContent ?? '').trim(),
-        opcionesDatalist: document.querySelectorAll('#lista-designadores option').length,
+        filtroEsComodin: document.querySelector('#lista-designadores') === null,
         botonGeometriaHabilitado: document.querySelector('#boton-geometria')?.disabled === false,
         originalesBotonHabilitado: document.querySelector('#boton-restaurar-originales')?.disabled === false,
       };

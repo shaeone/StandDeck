@@ -126,7 +126,7 @@ describe('calcularRevisionAip · diff del AIP al recargar', () => {
     assert.deepEqual(sinCambio.modificados, []);
   });
 
-  it('sin AIP anterior propone los campos por defecto y marca la posición como conflicto', () => {
+  it('sin AIP anterior propone los campos por defecto y un stand de GRPlugin no es conflicto', () => {
     const standGr = crearStandDesdeGrPlugin(grplugin('A1'), id);
     // Misma posición y sin incompatibilidades en el AIP: solo cambian rampa, máx. y salida.
     const mismoPunto = aip('A1', { incompatibilidades: [] });
@@ -141,11 +141,12 @@ describe('calcularRevisionAip · diff del AIP al recargar', () => {
       ],
     );
 
-    // Si el AIP tiene otra posición, es conflicto (no se marca por defecto).
+    // Si el AIP tiene otra posición, prevalece el AIP: no es conflicto y la casilla
+    // llega marcada (el stand solo venía del GRPlugin).
     const otroPunto = aip('A1', { lat: 39.6, lon: 2.72, incompatibilidades: ['09'] });
     const revision2 = calcularRevisionAip('LEPA', [standGr], [otroPunto], null);
     const posicion = revision2.modificados[0]?.cambios.find((cambio) => cambio.campo === 'posicion');
-    assert.equal(posicion?.conflicto, true);
+    assert.equal(posicion?.conflicto, false);
     const incompat = revision2.modificados[0]?.cambios.find((cambio) => cambio.campo === 'incompatibilidades');
     assert.equal(incompat?.conflicto, false);
   });

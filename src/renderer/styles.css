@@ -1930,6 +1930,37 @@ body.redimensionando {
   padding: 3px 0;
 }
 
+.grplugin-cambios {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--borde-suave);
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.05);
+}
+
+.grplugin-cambios h3 {
+  margin: 6px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.grplugin-cambios h4 {
+  margin: 6px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--texto-suave);
+}
+
+.grplugin-cambios-lista {
+  max-height: 190px;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.grplugin-cambios .dialogo__pista {
+  margin: 4px 0;
+}
+
 .revision-lista-simple label {
   display: flex;
   align-items: center;

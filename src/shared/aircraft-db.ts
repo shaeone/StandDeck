@@ -1151,14 +1151,16 @@ export interface ResultadoCombinarDimensiones {
   cambiado: boolean;
 }
 
-// Combina las medidas de dos fuentes: si ambas tienen valor y difieren, se usa el
-// mayor y se añade un aviso. Si solo una tiene valor, se escribe sin aviso.
+// Combina las medidas de dos fuentes: si ambas tienen valor y difieren, se añade
+// un aviso y se aplica la preferencia indicada ('mayor', 'actual' o 'nueva').
+// Si solo una tiene valor, se escribe sin aviso.
 export function combinarDimensiones(
   actuales: Dimensiones,
   nuevas: Dimensiones,
   etiquetaActual: string,
   etiquetaNueva: string,
   designador: string,
+  preferencia: 'mayor' | 'actual' | 'nueva' = 'mayor',
 ): ResultadoCombinarDimensiones {
   const dimensiones: Dimensiones = { ...actuales };
   const avisos: string[] = [];
@@ -1173,14 +1175,21 @@ export function combinarDimensiones(
       continue;
     }
     if (casiIgual(actual, nuevo)) continue;
-    const mayor = Math.max(actual, nuevo);
+    const elegido =
+      preferencia === 'nueva' ? nuevo : preferencia === 'actual' ? actual : Math.max(actual, nuevo);
+    const accion =
+      preferencia === 'nueva'
+        ? `prevalece ${etiquetaNueva}`
+        : preferencia === 'actual'
+          ? `prevalece ${etiquetaActual}`
+          : 'se usa el mayor';
     avisos.push(
       `Stand ${designador}: ${ETIQUETA_DIMENSION[campo]} distinto entre ${etiquetaActual} ` +
         `(${formatearMedida(actual)} m) y ${etiquetaNueva} (${formatearMedida(nuevo)} m); ` +
-        `se usa el mayor (${formatearMedida(mayor)} m).`,
+        `${accion} (${formatearMedida(elegido)} m).`,
     );
-    if (mayor !== actual) {
-      dimensiones[campo] = mayor;
+    if (!casiIgual(elegido, actual)) {
+      dimensiones[campo] = elegido;
       cambiado = true;
     }
   }
@@ -1205,8 +1214,9 @@ export interface ResultadoDimensionesAip {
 }
 
 // Al importar un AIP en un aeropuerto con datos guardados: escribe ancho, largo y
-// alto del AIP en los campos GRPlugin de cada stand con el mismo designador,
-// usando el valor mayor y avisando si hay diferencia con lo que ya había.
+// alto del AIP en los campos GRPlugin de cada stand con el mismo designador y
+// avisa si hay diferencia con lo que ya había. Si el AIP y el GRPlugin difieren,
+// prevalece el AIP.
 export function fusionarDimensionesAipEnStands(
   actuales: readonly Stand[],
   aipNuevo: readonly StandAIP[],
@@ -1225,7 +1235,14 @@ export function fusionarDimensionesAipEnStands(
     const existentes = dimensionesEfectivasDeStand(stand, db);
     const nuevas = dimensionesAipDeStandAip(aip, db);
     const etiquetaActual = stand.origen === 'grplugin' ? 'GRPlugin' : 'el valor existente';
-    const combinadas = combinarDimensiones(existentes, nuevas, etiquetaActual, 'AIP', stand.designador);
+    const combinadas = combinarDimensiones(
+      existentes,
+      nuevas,
+      etiquetaActual,
+      'AIP',
+      stand.designador,
+      'nueva',
+    );
     avisos.push(...combinadas.avisos);
     const camposActuales = dimensionesDeStand(stand);
     if (CAMPOS_DIMENSION.some((campo) => combinadas.dimensiones[campo] !== camposActuales[campo])) {

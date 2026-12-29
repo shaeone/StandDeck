@@ -1,9 +1,11 @@
 // Reglas puras de creación y fusión de stands (sin acceso a disco ni a Electron).
 import type {
   AvisoParseo,
+  CambioStandImportacion,
   CampoGRPlugin,
   CamposGrPlugin,
   EstrategiaFusion,
+  IncongruenciaImportacion,
   Stand,
   StandAIP,
   StandGRPlugin,
@@ -19,6 +21,7 @@ import {
 } from './aircraft-db';
 import { valoresAipPorDefecto, valoresGrPluginPorDefecto } from './defaults';
 import { copiarCamposGrPlugin, copiarStandGRPlugin } from './grplugin';
+import { cambioStand, camposCambiadosStand, compararAipConGrPlugin } from './importacion';
 
 // Un stand GRPlugin recién parseado junto a los campos que estaban presentes en el fichero.
 // Los campos ausentes no sobrescriben los valores existentes al fusionar.
@@ -37,6 +40,13 @@ export interface ResultadoFusionGrPlugin {
   aplicados: EntradaGrPlugin[];
   // Diferencias de ancho, largo o alto entre GRPlugin y lo existente.
   avisos: AvisoParseo[];
+  // Listado de cambios por stand para mostrar antes o después de importar.
+  cambios: CambioStandImportacion[];
+  // Diferencias entre el GRPlugin y el AIP guardado (prevalece el AIP).
+  incongruencias: IncongruenciaImportacion[];
+  // Designadores de stands con AIP que se conservan con «reemplazar» porque no
+  // están en el fichero.
+  conservarOriginales: string[];
 }
 
 // Clave para emparejar designadores entre AIP, GRPlugin y estado actual.
@@ -230,7 +240,8 @@ function dimensionesGrPluginEntrada(entrada: EntradaGrPlugin): Dimensiones {
 }
 
 // Medidas comunes al fusionar un bloque GRPlugin: parte de lo efectivo del stand
-// (campos GRPlugin + AIP) y aplica el valor mayor, avisando de cada diferencia.
+// (campos GRPlugin + AIP) y aplica el valor del AIP si el stand tiene AIP; si no
+// lo tiene, el valor mayor. Avisa de cada diferencia.
 function fusionarMedidasDeEntrada(
   stand: Stand,
   entrada: EntradaGrPlugin,
@@ -239,11 +250,16 @@ function fusionarMedidasDeEntrada(
 ): Dimensiones {
   const existentes = dimensionesEfectivasDeStand(stand, db);
   const nuevas = dimensionesGrPluginEntrada(entrada);
-  const etiquetaActual =
-    stand.aipOriginal !== undefined && stand.grpluginOriginal === undefined
-      ? 'AIP'
-      : 'el valor existente';
-  const combinadas = combinarDimensiones(existentes, nuevas, etiquetaActual, 'GRPlugin', stand.designador);
+  const tieneAip = stand.aipOriginal !== undefined;
+  const etiquetaActual = tieneAip ? 'AIP' : 'el valor existente';
+  const combinadas = combinarDimensiones(
+    existentes,
+    nuevas,
+    etiquetaActual,
+    'GRPlugin',
+    stand.designador,
+    tieneAip ? 'actual' : 'mayor',
+  );
   for (const mensaje of combinadas.avisos) avisos.push({ icao: stand.icao, mensaje });
   return combinadas.dimensiones;
 }
@@ -274,9 +290,11 @@ function aplicarCamposGrPlugin(
   actualizado.lengthMax = dimensiones.lengthMax;
   actualizado.heightMax = dimensiones.heightMax;
   // Los BLOCKS sin umbral del fichero son los stands incompatibles del stand: si el
-  // fichero los trae, sustituyen a los actuales (del AIP o de otra importación).
+  // fichero los trae y el AIP no tiene incompatibilidades, se aplican. Si el AIP
+  // tiene incompatibilidades, prevalecen las del AIP (se listan como incongruencia).
   if (presentes.includes('blocks') && gr.incompatibilidades.length > 0) {
-    actualizado.incompatibilidades = [...gr.incompatibilidades];
+    const incompatAip = stand.aipOriginal?.incompatibilidades ?? [];
+    if (incompatAip.length === 0) actualizado.incompatibilidades = [...gr.incompatibilidades];
   }
   return actualizado;
 }
@@ -299,32 +317,79 @@ export function fusionarGrPlugin(
 ): ResultadoFusionGrPlugin {
   const entradas = deduplicarImportados(importados);
   const avisos: AvisoParseo[] = [];
+  const cambios: CambioStandImportacion[] = [];
+  const incongruencias: IncongruenciaImportacion[] = [];
+  const conservarOriginales: string[] = [];
 
   if (estrategia === 'reemplazar') {
     const actualesPorClave = new Map(actuales.map((stand) => [claveDesignador(stand.designador), stand]));
+    const clavesFichero = new Set(entradas.map((entrada) => claveDesignador(entrada.stand.designador)));
     const conservados = new Set<string>();
-    const stands = entradas.map((entrada) => {
+    const stands: Stand[] = [];
+    for (const entrada of entradas) {
       const clave = claveDesignador(entrada.stand.designador);
       const existente = actualesPorClave.get(clave);
       const nuevo = crearStandDesdeGrPlugin(entrada.stand, generarId);
-      if (existente !== undefined) {
-        conservados.add(clave);
-        // Aunque se reemplacen los datos AIP, las medidas comunes conservan el valor mayor.
-        const dimensiones = fusionarMedidasDeEntrada(existente, entrada, db, avisos);
-        return { ...nuevo, id: existente.id, ...dimensiones };
+      if (existente === undefined) {
+        stands.push(nuevo);
+        cambios.push(cambioStand(entrada.stand.designador, 'nuevo'));
+        continue;
       }
-      return nuevo;
-    });
-    // Los stands actuales que no están en el fichero desaparecen.
-    const eliminados = actuales.filter((stand) => !conservados.has(claveDesignador(stand.designador))).length;
+      conservados.add(clave);
+      // Las medidas comunes del AIP prevalecen; sin AIP se conserva el valor mayor.
+      const dimensiones = fusionarMedidasDeEntrada(existente, entrada, db, avisos);
+      let resultado: Stand;
+      if (existente.aipOriginal !== undefined) {
+        // El AIP prevalece en sus campos, su posición y sus incompatibilidades.
+        incongruencias.push(...compararAipConGrPlugin(existente.aipOriginal, entrada.stand, db));
+        const aip = existente.aipOriginal;
+        resultado = {
+          ...nuevo,
+          id: existente.id,
+          rampa: existente.rampa,
+          maxAcft: existente.maxAcft,
+          salida: existente.salida,
+          lat: existente.lat,
+          lon: existente.lon,
+          incompatibilidades:
+            aip.incompatibilidades.length > 0
+              ? [...existente.incompatibilidades]
+              : [...nuevo.incompatibilidades],
+          aipOriginal: copiarStandAIP(aip),
+          origen: 'mixto',
+          ...dimensiones,
+        };
+      } else {
+        resultado = { ...nuevo, id: existente.id, ...dimensiones };
+      }
+      stands.push(resultado);
+      const campos = camposCambiadosStand(existente, resultado);
+      if (campos.length > 0) cambios.push(cambioStand(existente.designador, 'actualizado', campos));
+    }
+    // Los stands fuera del fichero: los que tienen AIP se conservan (prevalece el
+    // AIP); los que solo venían del GRPlugin desaparecen.
+    let eliminados = 0;
+    for (const stand of actuales) {
+      if (clavesFichero.has(claveDesignador(stand.designador))) continue;
+      if (stand.aipOriginal !== undefined) {
+        stands.push(stand);
+        conservarOriginales.push(stand.designador);
+      } else {
+        eliminados += 1;
+        cambios.push(cambioStand(stand.designador, 'eliminado'));
+      }
+    }
     return {
       stands,
-      nuevos: stands.length - conservados.size,
+      nuevos: stands.length - conservados.size - conservarOriginales.length,
       actualizados: conservados.size,
       ignorados: 0,
       eliminados,
       aplicados: entradas,
       avisos,
+      cambios,
+      incongruencias,
+      conservarOriginales,
     };
   }
 
@@ -342,21 +407,28 @@ export function fusionarGrPlugin(
       porClave.set(clave, crearStandDesdeGrPlugin(entrada.stand, generarId));
       nuevos += 1;
       aplicados.push(entrada);
+      cambios.push(cambioStand(entrada.stand.designador, 'nuevo'));
       continue;
     }
 
     if (estrategia === 'solo-nuevos') {
       ignorados += 1;
+      cambios.push(cambioStand(existente.designador, 'ignorado'));
       continue;
     }
 
     // Fusionar: conserva los campos AIP y actualiza solo los GRPlugin presentes.
+    if (existente.aipOriginal !== undefined) {
+      incongruencias.push(...compararAipConGrPlugin(existente.aipOriginal, entrada.stand, db));
+    }
     const actualizado = aplicarCamposGrPlugin(existente, entrada, db, avisos);
     actualizado.grpluginOriginal = copiarStandGRPlugin(entrada.stand);
     actualizado.origen = existente.origen === 'grplugin' ? 'grplugin' : 'mixto';
     porClave.set(clave, actualizado);
     actualizados += 1;
     aplicados.push(entrada);
+    const campos = camposCambiadosStand(existente, actualizado);
+    if (campos.length > 0) cambios.push(cambioStand(existente.designador, 'actualizado', campos));
   }
 
   return {
@@ -367,19 +439,32 @@ export function fusionarGrPlugin(
     eliminados: 0,
     aplicados,
     avisos,
+    cambios,
+    incongruencias,
+    conservarOriginales,
   };
 }
 
 // Construye el grplugin-original.json resultante de una importación:
-// - reemplazar: solo los importados en esta operación.
+// - reemplazar: los importados en esta operación y los de los stands con AIP que
+//   se conservan (indicados en `conservar`).
 // - fusionar / solo-nuevos: los importados se añaden o sustituyen por designador,
 //   conservando los originales anteriores que no se han reimportado.
 export function fusionarOriginalesGrPlugin(
   previos: readonly StandGRPlugin[],
   aplicados: readonly EntradaGrPlugin[],
   reemplazar: boolean,
+  conservar: readonly string[] = [],
 ): StandGRPlugin[] {
-  if (reemplazar) return aplicados.map((entrada) => copiarStandGRPlugin(entrada.stand));
+  if (reemplazar) {
+    const claves = new Set(conservar.map(claveDesignador));
+    return [
+      ...aplicados.map((entrada) => copiarStandGRPlugin(entrada.stand)),
+      ...previos
+        .filter((stand) => claves.has(claveDesignador(stand.designador)))
+        .map((stand) => copiarStandGRPlugin(stand)),
+    ];
+  }
   const porClave = new Map(previos.map((stand) => [claveDesignador(stand.designador), copiarStandGRPlugin(stand)]));
   for (const entrada of aplicados) {
     porClave.set(claveDesignador(entrada.stand.designador), copiarStandGRPlugin(entrada.stand));

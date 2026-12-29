@@ -1,45 +1,49 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { valoresGrPluginPorDefecto } from './defaults';
-import { buscarStandsPorDesignador } from './busqueda';
-import type { Stand } from './types';
+import { coincideConsulta, coincidePatron, listaCoincide } from './busqueda';
 
-function crearStand(id: string): Stand {
-  return {
-    id,
-    icao: 'LEMD',
-    designador: id,
-    origen: 'aip',
-    rampa: 'R1',
-    salida: 'desconocida',
-    maxAcft: 'B738',
-    incompatibilidades: [],
-    ...valoresGrPluginPorDefecto(),
-    lat: 40.47,
-    lon: -3.56,
-    radio: 32,
-  };
-}
-
-test('busca por designador sin distinguir mayúsculas y ordena por coincidencia', () => {
-  const stands = [crearStand('A10'), crearStand('A2'), crearStand('B1'), crearStand('12A'), crearStand('A')];
-  assert.deepEqual(
-    buscarStandsPorDesignador(stands, 'a').map((stand) => stand.designador),
-    ['A', 'A2', 'A10', '12A'],
-  );
-  assert.deepEqual(
-    buscarStandsPorDesignador(stands, 'a1').map((stand) => stand.designador),
-    ['A10'],
-  );
-  assert.deepEqual(
-    buscarStandsPorDesignador(stands, '  b1 ').map((stand) => stand.designador),
-    ['B1'],
-  );
+test('sin comodines busca el texto en cualquier posición, sin distinguir mayúsculas', () => {
+  assert.equal(coincidePatron('T12', 't'), true);
+  assert.equal(coincidePatron('12T', 'T'), true);
+  assert.equal(coincidePatron('1T2', 't'), true);
+  assert.equal(coincidePatron('123', 'T'), false);
+  assert.equal(coincidePatron('A10', '  a1 '), true);
+  assert.equal(coincidePatron('A10', ''), true);
 });
 
-test('sin texto o sin coincidencias devuelve una lista vacía', () => {
-  const stands = [crearStand('A1'), crearStand('A2')];
-  assert.deepEqual(buscarStandsPorDesignador(stands, ''), []);
-  assert.deepEqual(buscarStandsPorDesignador(stands, '   '), []);
-  assert.deepEqual(buscarStandsPorDesignador(stands, 'ZZZ'), []);
+test('* al principio muestra los designadores terminados en el texto', () => {
+  assert.equal(coincidePatron('A', '*A'), true);
+  assert.equal(coincidePatron('12A', '*A'), true);
+  assert.equal(coincidePatron('31A', '*a'), true);
+  assert.equal(coincidePatron('A12', '*A'), false);
+  assert.equal(coincidePatron('312', '*A'), false);
+});
+
+test('* al final muestra los que empiezan por el texto y cada * extra exige un carácter más', () => {
+  assert.equal(coincidePatron('3', '3*'), true);
+  assert.equal(coincidePatron('31', '3*'), true);
+  assert.equal(coincidePatron('312', '3*'), true);
+  assert.equal(coincidePatron('A3', '3*'), false);
+  assert.equal(coincidePatron('3', '3**'), false);
+  assert.equal(coincidePatron('31', '3**'), false);
+  assert.equal(coincidePatron('312', '3**'), true);
+  assert.equal(coincidePatron('3124', '3**'), true);
+});
+
+test('las comas separan alternativas: basta con que una coincida', () => {
+  assert.equal(coincideConsulta('AEA', 'AEA,VLG'), true);
+  assert.equal(coincideConsulta('VLG', 'AEA, VLG'), true);
+  assert.equal(coincideConsulta('RYR', 'AEA,VLG'), false);
+  assert.equal(coincideConsulta('A10', 'B*,*0'), true);
+  assert.equal(coincideConsulta('cualquiera', ' , '), true);
+});
+
+test('en listas (CALLSIGN, NOTADEP) coincide cualquier elemento con cualquier alternativa', () => {
+  const callsigns = ['IBE', 'AEA', 'VLG'];
+  assert.equal(listaCoincide(callsigns, 'AEA,VLG'), true);
+  assert.equal(listaCoincide(callsigns, 'AE*'), true);
+  assert.equal(listaCoincide(callsigns, '*G'), true);
+  assert.equal(listaCoincide(callsigns, 'RYR'), false);
+  assert.equal(listaCoincide([], ''), true);
+  assert.equal(listaCoincide([], 'IBE'), false);
 });

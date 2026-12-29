@@ -731,7 +731,7 @@ test('medidas comunes: el AIP explícito manda sobre FAA y combinar usa el mayor
   assert.deepEqual(soloUna.avisos, []);
 });
 
-test('fusionarDimensionesAipEnStands: escribe ancho, largo y alto del AIP en campos GRPlugin y avisa diferencias', () => {
+test('fusionarDimensionesAipEnStands: escribe ancho, largo y alto del AIP en campos GRPlugin (prevalece el AIP) y avisa diferencias', () => {
   const existentes = [
     standMinimo({ designador: '1', wingspanMax: 50, lengthMax: 20, heightMax: 8 }),
     standMinimo({ designador: '2', wingspanMax: 30, lengthMax: 50, heightMax: 5 }),
@@ -741,19 +741,18 @@ test('fusionarDimensionesAipEnStands: escribe ancho, largo y alto del AIP en cam
   const resultado = fusionarDimensionesAipEnStands(existentes, aipNuevo, DB);
   assert.equal(resultado.modificados, 2);
   assert.deepEqual(resultado.avisos.length, 6);
-  // Stand 1: GRPlugin mayor en ancho; AIP mayor en largo y alto.
-  assert.equal(resultado.stands[0]?.wingspanMax, 50);
+  // Los dos stands toman las medidas del AIP; si difieren, prevalece el AIP.
+  assert.equal(resultado.stands[0]?.wingspanMax, 35.81);
   assert.equal(resultado.stands[0]?.lengthMax, 37.57);
   assert.equal(resultado.stands[0]?.heightMax, 11.76);
-  // Stand 2: AIP mayor en ancho y alto; GRPlugin mayor en largo.
   assert.equal(resultado.stands[1]?.wingspanMax, 35.81);
-  assert.equal(resultado.stands[1]?.lengthMax, 50);
+  assert.equal(resultado.stands[1]?.lengthMax, 37.57);
   assert.equal(resultado.stands[1]?.heightMax, 11.76);
   // Stand sin AIP: no se toca.
   assert.equal(resultado.stands[2]?.wingspanMax, 12);
   const texto = resultado.avisos.join('\n');
-  assert.match(texto, /Stand 1: WINGSPAN distinto entre el valor existente \(50 m\) y AIP \(35\.81 m\); se usa el mayor \(50 m\)/);
-  assert.match(texto, /Stand 2: WINGSPAN distinto entre el valor existente \(30 m\) y AIP \(35\.81 m\); se usa el mayor \(35\.81 m\)/);
+  assert.match(texto, /Stand 1: WINGSPAN distinto entre el valor existente \(50 m\) y AIP \(35\.81 m\); prevalece AIP \(35\.81 m\)/);
+  assert.match(texto, /Stand 2: WINGSPAN distinto entre el valor existente \(30 m\) y AIP \(35\.81 m\); prevalece AIP \(35\.81 m\)/);
 });
 
 test('buscarAeronavesFaa: por ICAO o por nombre, sin acentos y con límite', () => {

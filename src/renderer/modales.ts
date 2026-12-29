@@ -2,8 +2,10 @@
 import type {
   AnalisisGrPlugin,
   AvisoParseo,
+  CambioStandImportacion,
   DatosAeropuerto,
   EstrategiaFusion,
+  PrevisualizacionGrPlugin,
 } from '../shared/types';
 import { AEROPUERTOS, FIRS, nombreFir } from '../shared/aeropuertos';
 import { esUrlAipValida, separarUrlsAip } from '../shared/urls-aip';
@@ -406,7 +408,7 @@ const ESTRATEGIAS: ReadonlyArray<{ valor: EstrategiaFusion; titulo: string; deta
     valor: 'reemplazar',
     titulo: 'Reemplazar',
     detalle:
-      'Sustituye todos los stands del aeropuerto por los del fichero. Se pierden los stands que no estén en él.',
+      'Sustituye los datos GRPlugin de los stands por los del fichero y añade los nuevos. Conserva los stands y datos del AIP.',
   },
   {
     valor: 'solo-nuevos',
@@ -416,6 +418,65 @@ const ESTRATEGIAS: ReadonlyArray<{ valor: EstrategiaFusion; titulo: string; deta
 ];
 
 const MAX_AVISOS_LISTADOS = 40;
+const MAX_CAMBIOS_LISTADOS = 300;
+const MAX_INCONGRUENCIAS_LISTADAS = 200;
+
+const ETIQUETA_CAMBIO: Record<CambioStandImportacion['tipo'], string> = {
+  nuevo: 'Nuevo',
+  actualizado: 'Actualizado',
+  ignorado: 'Ignorado',
+  eliminado: 'Eliminado',
+};
+
+// Listado de cambios e incongruencias de la previsualización de un GRPlugin.
+function htmlPrevisualizacion(previa: PrevisualizacionGrPlugin): string {
+  const secciones: string[] = [];
+  const incongruencias = previa.porIcao.flatMap((fila) =>
+    fila.incongruencias.map((incongruencia) => ({ icao: fila.icao, ...incongruencia })),
+  );
+  for (const fila of previa.porIcao) {
+    const mostrados = fila.cambios.slice(0, MAX_CAMBIOS_LISTADOS);
+    const items = mostrados
+      .map((cambio) => {
+        const etiqueta = ETIQUETA_CAMBIO[cambio.tipo];
+        const detalle = cambio.campos.length > 0 ? ` (${cambio.campos.join(', ')})` : '';
+        return `<li><strong>${escaparHtml(cambio.designador)}</strong> · ${etiqueta}${escaparHtml(detalle)}</li>`;
+      })
+      .join('');
+    const resto =
+      fila.cambios.length > mostrados.length
+        ? `<li class="grplugin-avisos__mas">… y ${fila.cambios.length - mostrados.length} más</li>`
+        : '';
+    const lista =
+      fila.cambios.length > 0
+        ? `<ul class="revision-lista-simple grplugin-cambios-lista">${items}${resto}</ul>`
+        : '<p class="dialogo__pista">Sin cambios en los stands de este aeropuerto.</p>';
+    secciones.push(`<div class="grplugin-cambios__icao">
+      <h4>${escaparHtml(fila.icao)} · ${fila.nuevos} nuevos, ${fila.actualizados} actualizados, ${fila.ignorados} ignorados, ${fila.eliminados} eliminados</h4>
+      ${lista}
+    </div>`);
+  }
+  let html = `<h3>Listado de cambios</h3>${secciones.join('')}`;
+  if (incongruencias.length > 0) {
+    const mostradas = incongruencias.slice(0, MAX_INCONGRUENCIAS_LISTADAS);
+    const items = mostradas
+      .map(
+        (incongruencia) =>
+          `<li><strong>${escaparHtml(incongruencia.icao)} · ${escaparHtml(incongruencia.designador)}</strong> · ${escaparHtml(incongruencia.campo)}: AIP «${escaparHtml(incongruencia.aip)}» / GRPlugin «${escaparHtml(incongruencia.grplugin)}». ${escaparHtml(incongruencia.nota)}</li>`,
+      )
+      .join('');
+    const resto =
+      incongruencias.length > mostradas.length
+        ? `<li class="grplugin-avisos__mas">… y ${incongruencias.length - mostradas.length} más</li>`
+        : '';
+    html +=
+      `<h3>Incongruencias con el AIP (${incongruencias.length}) — prevalece el AIP</h3>` +
+      `<ul class="revision-lista-simple grplugin-cambios-lista">${items}${resto}</ul>`;
+  } else {
+    html += '<p class="dialogo__pista">Sin incongruencias entre el GRPlugin y el AIP guardado.</p>';
+  }
+  return html;
+}
 
 function listaAvisos(titulo: string, avisos: readonly AvisoParseo[], clase: string): string {
   if (avisos.length === 0) return '';
@@ -440,6 +501,10 @@ export class DialogoGrPlugin {
   private readonly botonCancelar: HTMLButtonElement;
   private readonly botonImportar: HTMLButtonElement;
   private alAplicar: ((icaos: string[], estrategia: EstrategiaFusion) => void) | null = null;
+  private previsualizar:
+    | ((icaos: string[], estrategia: EstrategiaFusion) => Promise<PrevisualizacionGrPlugin>)
+    | null = null;
+  private tokenPrevisualizacion = 0;
 
   constructor(dialogo: HTMLDialogElement) {
     this.dialogo = dialogo;
@@ -460,15 +525,30 @@ export class DialogoGrPlugin {
         )) {
           casilla.checked = marcar;
         }
+        void this.actualizarPrevisualizacion();
+      }
+    });
+    this.contenido.addEventListener('change', (evento) => {
+      const objetivo = evento.target;
+      if (!(objetivo instanceof HTMLInputElement)) return;
+      if (objetivo.name === 'estrategia' || objetivo.closest('#grplugin-icaos') !== null) {
+        void this.actualizarPrevisualizacion();
       }
     });
     this.dialogo.addEventListener('close', () => {
       this.alAplicar = null;
+      this.previsualizar = null;
+      this.tokenPrevisualizacion += 1;
     });
   }
 
-  abrir(analisis: AnalisisGrPlugin, alAplicar: (icaos: string[], estrategia: EstrategiaFusion) => void): void {
+  abrir(
+    analisis: AnalisisGrPlugin,
+    alAplicar: (icaos: string[], estrategia: EstrategiaFusion) => void,
+    previsualizar?: (icaos: string[], estrategia: EstrategiaFusion) => Promise<PrevisualizacionGrPlugin>,
+  ): void {
     this.alAplicar = alAplicar;
+    this.previsualizar = previsualizar ?? null;
     this.mostrarError(null);
 
     const totalStands = analisis.icaos.reduce((suma, entrada) => suma + entrada.cantidad, 0);
@@ -505,6 +585,7 @@ export class DialogoGrPlugin {
         <legend>Estrategia de fusión</legend>
         <div class="grplugin-estrategias">${estrategias}</div>
       </fieldset>
+      <div id="grplugin-cambios" class="grplugin-cambios" aria-live="polite"></div>
       <details class="grplugin-detalle"${analisis.errores.length > 0 ? ' open' : ''}>
         <summary>Avisos y errores del fichero (${analisis.avisos.length + analisis.errores.length})</summary>
         ${listaAvisos('Errores', analisis.errores, 'grplugin-avisos--error')}
@@ -512,6 +593,35 @@ export class DialogoGrPlugin {
       </details>`;
 
     this.dialogo.showModal();
+    void this.actualizarPrevisualizacion();
+  }
+
+  // Calcula y muestra el listado de cambios e incongruencias de la selección.
+  private async actualizarPrevisualizacion(): Promise<void> {
+    const contenedor = this.contenido.querySelector<HTMLElement>('#grplugin-cambios');
+    const previsualizar = this.previsualizar;
+    if (contenedor === null || previsualizar === null) return;
+    const icaos = [
+      ...this.contenido.querySelectorAll<HTMLInputElement>('#grplugin-icaos input[type="checkbox"]:checked'),
+    ].map((casilla) => casilla.value);
+    if (icaos.length === 0) {
+      contenedor.innerHTML = '<p class="dialogo__pista">Marca al menos un aeropuerto para ver el listado de cambios.</p>';
+      return;
+    }
+    const marcada = this.contenido.querySelector<HTMLInputElement>('input[name="estrategia"]:checked');
+    const estrategia = (marcada?.value ?? 'fusionar') as EstrategiaFusion;
+    const token = this.tokenPrevisualizacion + 1;
+    this.tokenPrevisualizacion = token;
+    contenedor.innerHTML = '<p class="dialogo__pista">Calculando el listado de cambios…</p>';
+    try {
+      const previa = await previsualizar(icaos, estrategia);
+      if (token !== this.tokenPrevisualizacion || !this.dialogo.open) return;
+      contenedor.innerHTML = htmlPrevisualizacion(previa);
+    } catch (error) {
+      if (token !== this.tokenPrevisualizacion) return;
+      const mensaje = error instanceof Error ? error.message : String(error);
+      contenedor.innerHTML = `<p class="dialogo__error">No se pudo calcular el listado de cambios: ${escaparHtml(mensaje)}</p>`;
+    }
   }
 
   private confirmar(): void {

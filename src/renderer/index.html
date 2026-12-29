@@ -119,11 +119,11 @@
           </label>
           <label>
             <span>CALLSIGN</span>
-            <input type="search" id="filtro-callsign" placeholder="Contiene…" autocomplete="off" spellcheck="false" title="Muestra los stands cuya lista CALLSIGN contiene el texto escrito (sin distinguir mayúsculas)" />
+            <input type="search" id="filtro-callsign" placeholder="Texto, * y comas…" autocomplete="off" spellcheck="false" title="Muestra los stands cuya lista CALLSIGN coincide con el texto o patrón (sin distinguir mayúsculas). Usa * como comodín (*A termina en A, AE* empieza por AE, AE** exige dos caracteres más) y separa alternativas con comas (AEA,VLG)" />
           </label>
           <label>
             <span>NOTADEP</span>
-            <input type="search" id="filtro-notadep" placeholder="Contiene…" autocomplete="off" spellcheck="false" title="Muestra los stands cuya lista NOTADEP contiene el texto escrito (sin distinguir mayúsculas)" />
+            <input type="search" id="filtro-notadep" placeholder="Texto, * y comas…" autocomplete="off" spellcheck="false" title="Muestra los stands cuya lista NOTADEP coincide con el texto o patrón (sin distinguir mayúsculas). Usa * como comodín y separa alternativas con comas (LE,EG)" />
           </label>
           <button type="button" id="filtro-limpiar" class="boton boton--texto">Limpiar</button>
         </div>
@@ -133,13 +133,11 @@
             type="search"
             id="buscador-designador"
             class="buscador-designador"
-            list="lista-designadores"
-            placeholder="Ir a designador…"
+            placeholder="Filtrar designador…"
             autocomplete="off"
             spellcheck="false"
-            title="Escribe un designador para seleccionarlo y centrarlo en el mapa; pulsa Enter para recorrer las coincidencias"
+            title="Filtra por designador (sin distinguir mayúsculas). Usa * como comodín (*A termina en A, 3* empieza por 3, 3** exige dos caracteres más) y separa alternativas con comas (A1,B2). Pulsa Enter para centrar el primer stand visible"
           />
-          <datalist id="lista-designadores"></datalist>
           <span id="lista-contador" class="lista-contador"></span>
           <span class="lista-cabecera__acciones">
             <button type="button" id="boton-seleccionar-visibles" class="boton boton--secundario boton--compacto" disabled title="Selecciona todos los stands visibles con los filtros actuales">Seleccionar visibles</button>

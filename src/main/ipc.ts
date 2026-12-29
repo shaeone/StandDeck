@@ -6,6 +6,7 @@ import type {
   Configuracion,
   EntradaHistorial,
   MovimientoHistorial,
+  PrevisualizacionGrPlugin,
   ResultadoCarga,
   ResultadoCargaAip,
   AnalisisGrPlugin,
@@ -35,7 +36,11 @@ import {
   posponerVersionFAA,
 } from './aircraft-db';
 import { cargarAipDesdeArchivo, cargarAipDesdeUrl } from './carga-aip';
-import { aplicarGrPlugin, importarGrPluginDesdeArchivo } from './importar-grplugin';
+import {
+  aplicarGrPlugin,
+  importarGrPluginDesdeArchivo,
+  previsualizarGrPlugin,
+} from './importar-grplugin';
 import {
   exportarAeropuerto,
   exportarVariosAeropuertos,
@@ -209,6 +214,12 @@ export function registrarIpc(): void {
   });
 
   ipcMain.handle('grplugin:importar', async (): Promise<AnalisisGrPlugin | null> => importarGrPluginDesdeArchivo());
+
+  ipcMain.handle(
+    'grplugin:previsualizar',
+    (_evento, idAnalisis: unknown, icaos: unknown, estrategia: unknown): PrevisualizacionGrPlugin =>
+      previsualizarGrPlugin(idAnalisis, icaos, estrategia),
+  );
 
   ipcMain.handle(
     'grplugin:aplicar',

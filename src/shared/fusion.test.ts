@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   crearStandDesdeAip,
+  crearStandDesdeGrPlugin,
   fusionarGrPlugin,
   fusionarOriginalesGrPlugin,
   type EntradaGrPlugin,
@@ -180,11 +181,16 @@ describe('fusionarGrPlugin · estrategia fusionar', () => {
     fusionado.blocks[0]?.stands.push('999');
     assert.deepEqual(importado.blocks, [{ stands: ['615'], wingspan: 'C', length: 45 }]);
 
-    // Los BLOCKS sin umbral del fichero son las incompatibilidades: si vienen, sustituyen.
+    // Los BLOCKS sin umbral del fichero son las incompatibilidades: si vienen y el
+    // AIP tiene incompatibilidades, prevalecen las del AIP y se lista la incongruencia.
     const conIncompat = gr614({ incompatibilidades: ['617'] });
     const otra = fusionarGrPlugin(actuales, [entrada(conIncompat, ['blocks'])], 'fusionar', ids);
-    assert.deepEqual(otra.stands[0]?.incompatibilidades, ['617']);
+    assert.deepEqual(otra.stands[0]?.incompatibilidades, ['613', '615']);
     assert.deepEqual(otra.stands[0]?.blocks, []);
+    assert.equal(otra.incongruencias.length, 1);
+    assert.equal(otra.incongruencias[0]?.campo, 'Incompatibilidades');
+    assert.equal(otra.incongruencias[0]?.aip, '613, 615');
+    assert.equal(otra.incongruencias[0]?.grplugin, '617');
     // Sin BLOCKS en el fichero, las incompatibilidades actuales no se tocan.
     const sinBloqueos = gr614({ use: 'A' });
     const tercera = fusionarGrPlugin(actuales, [entrada(sinBloqueos, ['use'])], 'fusionar', ids);
@@ -231,7 +237,7 @@ describe('fusionarGrPlugin · estrategia fusionar', () => {
     assert.deepEqual(creado?.heading, { grados: 180, tolerancia: 20 });
   });
 
-  it('combina ancho, largo y alto por el valor mayor y avisa de las diferencias', () => {
+  it('combina ancho, largo y alto: si el AIP y el GRPlugin difieren, prevalece el AIP y avisa', () => {
     const ids = generadorIds();
     const base = crearStandDesdeAip(
       { ...AIP_614, wingspanM: 36, lengthM: 40.5, heightM: 12 },
@@ -246,22 +252,23 @@ describe('fusionarGrPlugin · estrategia fusionar', () => {
     );
     const stand = resultado.stands[0];
     assert.equal(stand?.wingspanMax, 36);
-    assert.equal(stand?.lengthMax, 45);
+    assert.equal(stand?.lengthMax, 40.5);
     assert.equal(stand?.heightMax, 12);
     assert.equal(resultado.avisos.length, 3);
     assert.ok(resultado.avisos.every((aviso) => aviso.icao === 'LEMD'));
+    assert.equal(resultado.incongruencias.length, 3);
     const texto = resultado.avisos.map((aviso) => aviso.mensaje).join('\n');
     assert.match(
       texto,
-      /Stand 614: WINGSPAN distinto entre AIP \(36 m\) y GRPlugin \(30 m\); se usa el mayor \(36 m\)/,
+      /Stand 614: WINGSPAN distinto entre AIP \(36 m\) y GRPlugin \(30 m\); prevalece AIP \(36 m\)/,
     );
     assert.match(
       texto,
-      /Stand 614: LENGTH distinto entre AIP \(40\.5 m\) y GRPlugin \(45 m\); se usa el mayor \(45 m\)/,
+      /Stand 614: LENGTH distinto entre AIP \(40\.5 m\) y GRPlugin \(45 m\); prevalece AIP \(40\.5 m\)/,
     );
     assert.match(
       texto,
-      /Stand 614: HEIGHT distinto entre AIP \(12 m\) y GRPlugin \(10 m\); se usa el mayor \(12 m\)/,
+      /Stand 614: HEIGHT distinto entre AIP \(12 m\) y GRPlugin \(10 m\); prevalece AIP \(12 m\)/,
     );
     // El original GRPlugin guarda lo que traía el fichero, sin mezclar.
     assert.equal(stand?.grpluginOriginal?.wingspanMax, 30);
@@ -351,52 +358,71 @@ describe('fusionarGrPlugin · solo-nuevos y reemplazar', () => {
     assert.equal(conservado?.grpluginOriginal, undefined);
   });
 
-  it('reemplazar conserva la medida mayor entre el stand existente y el GRPlugin y avisa', () => {
+  it('reemplazar conserva los datos AIP y, si las medidas difieren, prevalece el AIP', () => {
     const ids = generadorIds();
     const existente = crearStandDesdeAip({ ...AIP_614, wingspanM: 36, lengthM: 40, heightM: 12 }, ids);
     const resultado = fusionarGrPlugin(
       [existente],
-      [entrada(gr614({ wingspanMax: 30, lengthMax: 45, heightMax: 8 }), ['wingspanMax', 'lengthMax', 'heightMax'])],
+      [
+        entrada(gr614({ wingspanMax: 30, lengthMax: 45, heightMax: 8, use: 'H' }), [
+          'radio',
+          'use',
+          'wingspanMax',
+          'lengthMax',
+          'heightMax',
+        ]),
+      ],
       'reemplazar',
       ids,
     );
     const reemplazado = resultado.stands[0];
     assert.equal(reemplazado?.wingspanMax, 36);
-    assert.equal(reemplazado?.lengthMax, 45);
+    assert.equal(reemplazado?.lengthMax, 40);
     assert.equal(reemplazado?.heightMax, 12);
     assert.equal(resultado.avisos.length, 3);
-    assert.match(resultado.avisos.map((aviso) => aviso.mensaje).join('\n'), /WINGSPAN distinto entre AIP \(36 m\) y GRPlugin \(30 m\)/);
-    // El resto del stand sí se reemplaza por el del fichero.
-    assert.equal(reemplazado?.aipOriginal, undefined);
-    assert.equal(reemplazado?.origen, 'grplugin');
+    assert.match(
+      resultado.avisos.map((aviso) => aviso.mensaje).join('\n'),
+      /WINGSPAN distinto entre AIP \(36 m\) y GRPlugin \(30 m\); prevalece AIP \(36 m\)/,
+    );
+    // Los datos AIP se conservan; los campos GRPlugin se toman del fichero.
+    assert.equal(reemplazado?.aipOriginal?.designador, '614');
+    assert.equal(reemplazado?.origen, 'mixto');
+    assert.equal(reemplazado?.rampa, 'R17');
+    assert.equal(reemplazado?.lat, 40.493925);
+    assert.deepEqual(reemplazado?.incompatibilidades, ['613', '615']);
+    assert.equal(reemplazado?.use, 'H');
   });
 
-  it('reemplazar sustituye todos los stands y elimina los que no están en el fichero', () => {
+  it('reemplazar elimina los stands que solo venían del GRPlugin y conserva los del AIP', () => {
     const ids = generadorIds();
     const existente = crearStandDesdeAip(AIP_614, ids);
     const otro: StandAIP = { ...AIP_614, designador: '999', incompatibilidades: [] };
-    const actuales = [existente, crearStandDesdeAip(otro, ids)];
+    const grSolo = crearStandDesdeGrPlugin(gr614({ designador: '700' }), ids);
+    const actuales = [existente, crearStandDesdeAip(otro, ids), grSolo];
     const resultado = fusionarGrPlugin(
       actuales,
       [entrada(gr614({ use: 'A', wtc: 'LM', schengen: 'non-schengen' }), ['radio', 'use', 'wtc', 'schengen'])],
       'reemplazar',
       ids,
     );
-    assert.equal(resultado.stands.length, 1);
-    const reemplazado = resultado.stands[0];
-    assert.equal(reemplazado?.designador, '614');
-    // Conserva el id del stand existente con el mismo designador.
+    assert.deepEqual(resultado.stands.map((stand) => stand.designador).sort(), ['614', '999']);
+    const reemplazado = resultado.stands.find((stand) => stand.designador === '614');
+    // Conserva el id y los datos AIP del stand existente con el mismo designador.
     assert.equal(reemplazado?.id, 'id-1');
-    assert.equal(reemplazado?.origen, 'grplugin');
-    assert.equal(reemplazado?.aipOriginal, undefined);
-    assert.equal(reemplazado?.rampa, '');
-    assert.equal(reemplazado?.salida, 'desconocida');
+    assert.equal(reemplazado?.origen, 'mixto');
+    assert.equal(reemplazado?.rampa, 'R17');
+    assert.equal(reemplazado?.salida, 'remolcada');
+    assert.equal(reemplazado?.aipOriginal?.designador, '614');
     assert.equal(reemplazado?.use, 'A');
     assert.equal(reemplazado?.wtc, 'LM');
     assert.equal(reemplazado?.schengen, 'non-schengen');
     assert.equal(resultado.eliminados, 1);
     assert.equal(resultado.actualizados, 1);
     assert.equal(resultado.nuevos, 0);
+    assert.deepEqual(resultado.conservarOriginales, ['999']);
+    assert.ok(
+      resultado.cambios.some((cambio) => cambio.tipo === 'eliminado' && cambio.designador === '700'),
+    );
   });
 });
 

@@ -6,6 +6,7 @@ import type {
   AjusteMaxAcft,
   CampoAip,
   IncompatibilidadNoDescifrable,
+  IncongruenciaImportacion,
   ResumenCambiosAip,
   RevisionAip,
   SeleccionRevisionAip,
@@ -86,6 +87,7 @@ export function calcularRevisionAip(
   aipPrevio: readonly StandAIP[] | null,
   noDescifrables: readonly IncompatibilidadNoDescifrable[] = [],
   maxAcftAjustes: readonly AjusteMaxAcft[] = [],
+  incongruencias: readonly IncongruenciaImportacion[] = [],
 ): RevisionAip {
   const actualesPorClave = new Map(actuales.map((stand) => [claveDesignador(stand.designador), stand]));
   const previosPorClave = new Map((aipPrevio ?? []).map((aip) => [claveDesignador(aip.designador), aip]));
@@ -115,8 +117,13 @@ export function calcularRevisionAip(
       // mantiene el valor, una diferencia es una edición del usuario y no se toca.
       if (previo !== null && iguales(previo, nuevo, campo)) continue;
       if (iguales(stand, nuevo, campo)) continue;
+      // Un stand que solo venía de GRPlugin no tiene ediciones de usuario que
+      // proteger: el AIP prevalece y la casilla llega marcada.
+      const sinAip = stand.aipOriginal === undefined;
       let conflicto: boolean;
-      if (campo === 'posicion') {
+      if (sinAip) {
+        conflicto = false;
+      } else if (campo === 'posicion') {
         // Sin AIP anterior no hay forma de saber si la posición actual es la del AIP.
         conflicto = previo === null ? true : !iguales(stand, previo, campo);
       } else {
@@ -143,6 +150,7 @@ export function calcularRevisionAip(
     omitidos,
     noDescifrables: noDescifrables.map((entrada) => ({ ...entrada })),
     maxAcftAjustes: maxAcftAjustes.map((entrada) => ({ ...entrada })),
+    incongruencias: incongruencias.map((entrada) => ({ ...entrada })),
   };
 }
 

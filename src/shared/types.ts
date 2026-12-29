@@ -258,6 +258,40 @@ export interface StandModificadoAip {
   cambios: CambioCampoAip[];
 }
 
+// Diferencia entre el AIP y el GRPlugin para un mismo stand. Si existe, al
+// importar prevalece el valor del AIP.
+export interface IncongruenciaImportacion {
+  designador: string;
+  campo: string; // Posición, Incompatibilidades, WINGSPAN, Solo GRPlugin...
+  aip: string;
+  grplugin: string;
+  nota: string;
+}
+
+// Cambio de un stand en el listado de cambios al importar un GRPlugin.
+export interface CambioStandImportacion {
+  designador: string;
+  tipo: 'nuevo' | 'actualizado' | 'ignorado' | 'eliminado';
+  campos: string[]; // etiquetas de los campos que cambian
+}
+
+// Resumen de cambios e incongruencias de un aeropuerto al importar un GRPlugin.
+export interface PrevisualizacionIcao {
+  icao: string;
+  nuevos: number;
+  actualizados: number;
+  ignorados: number;
+  eliminados: number;
+  cambios: CambioStandImportacion[];
+  incongruencias: IncongruenciaImportacion[];
+}
+
+// Listado de cambios e incongruencias antes de aplicar un fichero GRPlugin.
+export interface PrevisualizacionGrPlugin {
+  estrategia: EstrategiaFusion;
+  porIcao: PrevisualizacionIcao[];
+}
+
 // Diff entre el AIP recién cargado y el estado guardado del aeropuerto.
 export interface RevisionAip {
   icao: string;
@@ -271,6 +305,8 @@ export interface RevisionAip {
   noDescifrables: IncompatibilidadNoDescifrable[];
   // Ajustes y omisiones de MAX ACFT en el AIP nuevo.
   maxAcftAjustes: AjusteMaxAcft[];
+  // Diferencias entre el AIP y el GRPlugin guardado (prevalece el AIP).
+  incongruencias: IncongruenciaImportacion[];
 }
 
 // Cambios marcados para aplicar por el usuario.
@@ -429,6 +465,11 @@ export interface ApiStandDeck {
   obtenerUrlsAip: (icao: string) => Promise<string[]>;
   cargarAipArchivo: (icao: string) => Promise<ResultadoCargaAip | null>;
   importarGrPlugin: () => Promise<AnalisisGrPlugin | null>;
+  previsualizarGrPlugin: (
+    idAnalisis: string,
+    icaos: string[],
+    estrategia: EstrategiaFusion,
+  ) => Promise<PrevisualizacionGrPlugin>;
   aplicarGrPlugin: (
     idAnalisis: string,
     icaos: string[],

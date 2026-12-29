@@ -61,8 +61,10 @@ npm run dist:linux # AppImage y deb de Linux (x64; requiere Linux)
   descarga y 25 MB de tamaño máximo por documento.
 - **Importar GRPlugin (.txt)**: analiza el fichero, agrupa los stands por ICAO y
   pide qué aeropuertos importar y con qué estrategia (*Fusionar*, *Reemplazar*,
-  *Solo añadir nuevos*). Lee todas las líneas de `GRpluginStands.txt`
-  (apartado 3.6 de la guía de GRPlugin).
+  *Solo añadir nuevos*). Antes de importar muestra el **listado de cambios** por
+  stand y las **incongruencias** con el AIP guardado (si las hay); cuando el AIP
+  y el GRPlugin difieren en un dato, prevalece el AIP. Lee todas las líneas de
+  `GRpluginStands.txt` (apartado 3.6 de la guía de GRPlugin).
 - **Editar un stand**: botón ✎ en la fila, botón «Editar stand» en el popup del
   mapa, doble clic en la fila o en el marcador. Abre un editor con todos los
   campos AIP y GRPlugin del stand (ver más abajo), valida los valores y guarda
@@ -324,6 +326,13 @@ Los valores guardados se conservan tal cual.
 Los filtros de la cabecera de la lista actúan a la vez sobre la tabla y sobre el
 mapa: solo quedan visibles los marcadores que cumplen todos los filtros.
 
+- **Designador** (buscador de la cabecera de la lista): filtra la tabla y el
+  mapa como un filtro más. Admite comodines `*` y varias alternativas separadas
+  por comas. Sin comodines muestra los designadores que contienen el texto
+  (por ejemplo `T`); con comodines el patrón cubre todo el designador: `*A`
+  muestra los terminados en A, `3*` los que empiezan por 3 (3x–3xx) y cada `*`
+  extra exige un carácter más, así que `3**` muestra solo los `3xx`. `Enter`
+  selecciona y centra el primer stand visible; `Ctrl/Cmd+F` enfoca el filtro.
 - **Rampa** y **Máx. aeronave**: valores del AIP (se recalculan con los datos).
 - **Salida**: Autónoma, Remolcada, Ambas o Desconocida.
 - **Schengen**: Todos, Cualquiera, Schengen o No Schengen (campo `schengen`).
@@ -332,16 +341,17 @@ mapa: solo quedan visibles los marcadores que cumplen todos los filtros.
 - **Admite USE**: stands que permiten esa categoría (`A`, `B`, `C`, `H`, `I`,
   `M`, `P` o `T`); un `USE` vacío significa todas.
 - **Prioridad**: valor exacto de `PRIORITY`, de −3 a +3 (incluido 0).
-- **CALLSIGN**: texto que debe aparecer en algún elemento de la lista `callsign`
-  del stand, sin distinguir mayúsculas (por ejemplo `IBE` o `RYR`). Vacío o
-  solo espacios no filtra.
-- **NOTADEP**: texto que debe aparecer en algún elemento de la lista `notAdep`
-  del stand, sin distinguir mayúsculas (por ejemplo `EG` o `LE`). Vacío o solo
-  espacios no filtra.
+- **CALLSIGN**: filtra los stands cuya lista `callsign` contiene un elemento que
+  coincide con el texto o patrón, sin distinguir mayúsculas. Funciona igual que
+  el filtro de designador: admite comodines (`AE*`, `*A`, `AE**`) y varias
+  alternativas separadas por comas (por ejemplo `AEA,VLG` muestra los stands de
+  AEA o VLG). Vacío o solo espacios no filtra.
+- **NOTADEP**: igual que CALLSIGN sobre la lista `notAdep` (por ejemplo `EG`,
+  `L*` o `LE,EG`). Vacío o solo espacios no filtra.
 
-Los filtros se combinan entre sí y **Limpiar** los quita todos. La selección
-múltiple y el modo masivo siguen funcionando con filtros activos: el rectángulo
-solo selecciona los marcadores visibles.
+Los filtros se combinan entre sí y **Limpiar** los quita todos (incluido el de
+designador). La selección múltiple y el modo masivo siguen funcionando con
+filtros activos: el rectángulo solo selecciona los marcadores visibles.
 
 ### Edición masiva (Fase 4)
 
@@ -442,11 +452,12 @@ Al añadir un stand desde el AIP (primera carga o alta en una revisión):
   `reemplazar`), o al **cargar AIP** sobre stands que ya tienen datos GRPlugin,
   se comparan `WINGSPAN`, `LENGTH` y `HEIGHT` del stand con los de la otra
   fuente para cada designador.
-- Si las dos fuentes tienen valor y **difieren, predomina el mayor** y se notifica
-  la diferencia: en el registro del panel, en un aviso/toast de la importación y
-  en `logs/{ICAO}-parseo.log` (`AVISO medidas` en GRPlugin; `AVISO` en AIP). El
-  mensaje indica el stand, la medida, los dos valores y el mayor aplicado. Si
-  solo una fuente tiene la medida, se escribe sin aviso.
+- Si las dos fuentes tienen valor y **difieren, prevalece el AIP** y se notifica
+  la diferencia como **incongruencia**: en el diálogo de importación, en el
+  registro del panel, en un aviso/toast de la importación y en
+  `logs/{ICAO}-parseo.log` (`AVISO medidas` en GRPlugin; `AVISO` en AIP). El
+  mensaje indica el stand, la medida y los dos valores. Si solo una fuente tiene
+  la medida, se escribe sin aviso.
 - El dato queda siempre en los campos GRPlugin del stand (`wingspanMax`,
   `lengthMax`, `heightMax`). En la carga de AIP que solo actualiza medidas sin
   cambios de campos AIP el estado sigue siendo «sin cambios» y se guarda
@@ -576,14 +587,18 @@ aeronave`, `salida`, `incompatibilidades` y `posición` (lat/lon, con tolerancia
 ~0,1 m). El valor AIP nuevo de cada campo es editable en el propio diálogo
 (rampa, máx. aeronave, salida, incompatibilidades, lat y lon); solo se envían
 los valores cambiados de los campos marcados. Si el valor actual coincide con el
-del AIP anterior, la casilla llega marcada. Si el usuario lo editó en la app (o
-el stand solo venía de GRPlugin y no hay AIP anterior), es un **conflicto**: se
-marca «editado en la app», la fila se resalta y la casilla llega sin marcar para
-no pisar la edición.
+del AIP anterior, la casilla llega marcada. Si el usuario lo editó en la app, es
+un **conflicto**: se marca «editado en la app», la fila se resalta y la casilla
+llega sin marcar para no pisar la edición. Un stand que solo venía de GRPlugin
+no es un conflicto: el AIP prevalece y sus cambios llegan marcados.
   - Un campo que el AIP no cambia nunca se lista, aunque la app tenga otro valor.
   - Los campos GRPlugin (USE, WTC, PRIORITY, BLOCKS...) no se comparan ni se
     tocan, salvo las medidas comunes de ancho, largo y alto, que se actualizan con
-    el valor mayor y aviso de diferencia (ver «Medidas comunes AIP y GRPlugin»).
+    el valor del AIP y aviso de diferencia (ver «Medidas comunes AIP y GRPlugin»).
+- **Incongruencias entre el AIP y el GRPlugin**: el diálogo lista las diferencias
+  con el GRPlugin guardado (posición, incompatibilidades, `WINGSPAN`/`LENGTH`/
+  `HEIGHT` y stands que solo existen en GRPlugin). Al aplicar prevalece el AIP;
+  los stands que solo existen en GRPlugin se conservan.
 - **Nuevos en el AIP**: stands que no existían en el estado ni en el AIP anterior.
   Se muestran en una tabla editable (`rampa`, `máx. aeronave`, `salida`,
   `incompatibilidades`, `lat` y `lon`); si se marcan se añaden con los valores
@@ -679,10 +694,10 @@ PDC de LEMD (413 stands) se compara con el estado existente sin bajas falsas.
   el primero o doble clic para cerrar), editar sus vértices y **Usar círculo**
   para volver al área circular. **Aplicar geometría** valida y guarda con
   historial. **Cancelar** o salir del modo descarta los cambios.
-- **Búsqueda rápida por designador**: el buscador superior selecciona y centra al
-  instante el primer stand que coincide; si estaba oculto por los filtros, los
-  limpia. `Enter` recorre las coincidencias siguientes, la lista ofrece
-  sugerencias (`datalist`) y `Ctrl/Cmd+F` enfoca el buscador.
+- **Filtro de designador con comodines**: el buscador superior es un filtro más
+  de la lista y del mapa (`*A`, `3*`, `3**`, `T`, comas para alternativas).
+  `Enter` selecciona y centra el primer stand visible y `Ctrl/Cmd+F` enfoca el
+  filtro.
 - **Mapa temático y leyenda dinámica**: el selector de la leyenda permite
   `Según filtro activo` (automático: Schengen → prioridad → WTC → USE → salida)
   o un tema explícito (salida, Schengen, prioridad, WTC, USE). Los marcadores se
@@ -996,8 +1011,10 @@ Los tests se ajustaron a la API vigente y siguen pasando (172 tests).
 
 - `src/shared/coords.test.ts`: formatos AIP y GRPlugin, round-trips, entradas
   inválidas.
-- `src/shared/fusion.test.ts`: precedencia AIP/GRPlugin, estrategias de fusión y
-  medidas comunes (ancho, largo y alto) con valor mayor y avisos de diferencia.
+- `src/shared/fusion.test.ts`: precedencia AIP/GRPlugin, estrategias de fusión
+  (con `reemplazar` conservando los datos y stands del AIP), medidas comunes
+  (ancho, largo y alto, con prevalece el AIP si difieren), avisos e
+  incongruencias.
 - `src/shared/parser-grplugin.test.ts`: todas las líneas de la guía 3.6, COPY,
   GROUP, STANDLIST, STAND con COORD, errores y avisos con línea e ICAO, y los
   ficheros reales `GRPlugin/LECB` y `GRPlugin/LECM`.
@@ -1048,8 +1065,12 @@ Los tests se ajustaron a la API vigente y siguen pasando (172 tests).
   coherencia con los ficheros reales `GRPlugin/LECB` y `GRPlugin/LECM`.
 - `src/shared/originales.test.ts`: diferencias por campo y fuente, restauración
   individual/en masa, designadores duplicados y stands mixtos.
-- `src/shared/busqueda.test.ts`: búsqueda por designador (exacta, parcial,
-  orden, recorrido de coincidencias y sin resultados).
+- `src/shared/busqueda.test.ts`: filtros con comodines y alternativas para
+  designador, CALLSIGN y NOTADEP (`*A` termina en A, `3*` empieza por 3, `3**`
+  exige dos caracteres más, `T` contiene T y comas para alternativas).
+- `src/shared/importacion.test.ts`: incongruencias entre AIP y GRPlugin
+  (posición, incompatibilidades y medidas, con prevalece el AIP) y etiquetas de
+  campos cambiados.
 - `src/shared/tema-mapa.test.ts`: resolución del tema automático/manual,
   categorías, colores y leyenda solo con categorías visibles.
 - `src/shared/aircraft-db.test.ts`: conversiones ft→m y lb→kg, parser tolerante
@@ -1058,7 +1079,8 @@ Los tests se ajustaron a la API vigente y siguen pasando (172 tests).
   descubrimiento del enlace de descarga y comparación de versiones por fecha/ETag;
   `USE` desde observaciones, ancho, largo y alto en metros del AIP (con
   `MAX SPAN`/`MAX LEN`/`MAX HEIGHT`), medidas FAA con y sin winglets, combinación
-  por el valor mayor con avisos de diferencia, búsqueda por ICAO/nombre y
+  con prevalece el AIP al importar (valor mayor sin AIP) y avisos de diferencia,
+  búsqueda por ICAO/nombre y
   preparación de stands para exportar con redondeo al alza (AIP, FAA, edición
   manual, GRPlugin y sin base), resumen de la base local (registros y fecha FAA),
   suplemento de helicópteros (67 códigos, medidas, WTC y fusión sin pisar la

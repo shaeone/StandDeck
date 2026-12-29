@@ -81,6 +81,49 @@ test('filtra por WTC y USE según las categorías que admite el stand', () => {
   assert.deepEqual(ids({ use: 'T' }), ['sin-restriccion']);
 });
 
+test('filtra por designador con comodines y alternativas', () => {
+  const stands = [
+    crearStand('A'),
+    crearStand('12A'),
+    crearStand('3'),
+    crearStand('31'),
+    crearStand('312'),
+    crearStand('B1'),
+    crearStand('T4'),
+  ];
+  const ids = (designador: string): string[] =>
+    filtrarStands(stands, conFiltros({ designador })).map((stand) => stand.id);
+
+  assert.deepEqual(ids('*A'), ['A', '12A']);
+  assert.deepEqual(ids('3*'), ['3', '31', '312']);
+  assert.deepEqual(ids('3**'), ['312']);
+  assert.deepEqual(ids('T'), ['T4']);
+  assert.deepEqual(ids('A,312'), ['A', '12A', '312']);
+  assert.deepEqual(ids('2a'), ['12A']);
+  assert.deepEqual(ids(''), ['A', '12A', '3', '31', '312', 'B1', 'T4']);
+});
+
+test('CALLSIGN y NOTADEP admiten comodines y varias alternativas', () => {
+  const stands = [
+    crearStand('aea', { callsign: ['IBE', 'AEA'], notAdep: ['EG', 'LF'] }),
+    crearStand('vlg', { callsign: ['VLG'], notAdep: ['LE', 'LF'] }),
+    crearStand('ryr', { callsign: ['RYR'], notAdep: ['LE'] }),
+    crearStand('vacio', { callsign: [], notAdep: [] }),
+  ];
+  const ids = (filtros: Partial<Filtros>): string[] =>
+    filtrarStands(stands, conFiltros(filtros)).map((stand) => stand.id);
+
+  assert.deepEqual(ids({ callsign: 'AE*' }), ['aea']);
+  assert.deepEqual(ids({ callsign: '*A' }), ['aea']);
+  assert.deepEqual(ids({ callsign: 'IBE,VLG' }), ['aea', 'vlg']);
+  assert.deepEqual(ids({ callsign: 'ryr' }), ['ryr']);
+  assert.deepEqual(ids({ callsign: 'ZZZ' }), []);
+  assert.deepEqual(ids({ notAdep: 'E*' }), ['aea']);
+  assert.deepEqual(ids({ notAdep: '*E' }), ['vlg', 'ryr']);
+  assert.deepEqual(ids({ notAdep: 'EG,LE' }), ['aea', 'vlg', 'ryr']);
+  assert.deepEqual(ids({ notAdep: 'L*' }), ['aea', 'vlg', 'ryr']);
+});
+
 test('filtra por CALLSIGN y NOTADEP sin distinguir mayúsculas', () => {
   const stands = [
     crearStand('ibe', { callsign: ['IBE', 'AEA'], notAdep: ['EG'] }),
