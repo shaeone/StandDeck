@@ -1,7 +1,7 @@
 {
   "name": "standdeck",
   "productName": "StandDeck",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Extrae stands de estacionamiento del AIP de ENAIRE, los muestra y edita en un mapa y los exporta a Ground Radar Plugin.",
   "private": true,
   "main": "dist/main/main.js",
