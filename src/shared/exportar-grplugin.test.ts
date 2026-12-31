@@ -179,6 +179,36 @@ describe('exportarStandsGRPlugin', () => {
     assert.deepEqual(lineas, ['STAND:LEMD:700:N040.30.00.000:W003.36.00.000:32']);
   });
 
+  it('no exporta stands desactivados en un aeropuerto ni en el archivo conjunto', () => {
+    const activo = standBasico('LEMD', '10');
+    const inactivo = standBasico('LEMD', '11', { activo: false });
+    const texto = exportarStandsGRPlugin('LEMD', [activo, inactivo], undefined, FECHA_FIJA);
+    assert.match(texto, /STAND:LEMD:10:/);
+    assert.equal(texto.includes('STAND:LEMD:11'), false);
+    assert.match(texto, /Aeropuerto: LEMD · 1 stands/);
+    assert.deepEqual(lineasDeStandGRPlugin(inactivo), []);
+
+    const conjunto = exportarVariosAeropuertosGRPlugin(
+      [{ icao: 'LEMD', stands: [activo, inactivo] }],
+      FECHA_FIJA,
+    );
+    assert.match(conjunto, /STAND:LEMD:10:/);
+    assert.equal(conjunto.includes('STAND:LEMD:11'), false);
+    assert.match(conjunto, /LEMD \(1\)/);
+  });
+
+  it('exporta un stand sin coordenadas sin línea de posición y lo reimporta con aviso', () => {
+    const stand = standBasico('LEMD', '701', { lat: Number.NaN, lon: Number.NaN });
+    const texto = exportarStandsGRPlugin('LEMD', [stand], undefined, FECHA_FIJA);
+    assert.match(texto, /\nSTAND:LEMD:701\n/);
+    const re = parsearGRPlugin(texto);
+    assert.deepEqual(re.errores, []);
+    assert.equal(re.stands.length, 1);
+    assert.equal(re.stands[0]?.designador, '701');
+    assert.equal(Number.isFinite(re.stands[0]?.lat ?? 0), false);
+    assert.equal(re.avisos.some((aviso) => /sin coordenadas/i.test(aviso.mensaje)), true);
+  });
+
   it('formatea números sin ceros sobrantes y coordenadas canónicas', () => {
     assert.equal(formatearNumero(79.8), '79.8');
     assert.equal(formatearNumero(45), '45');
@@ -248,6 +278,35 @@ describe('exportarStandsGRPlugin', () => {
     assert.deepEqual(re.standlists, [
       { icao: 'LEBL', callsigns: ['EJU'], puntos: 10000, stands: ['95', '96'] },
     ]);
+  });
+
+  it('no exporta dos stands con el mismo designador (aunque tengan rampas distintas)', () => {
+    const uno = standBasico('LEZL', '1', { rampa: 'R-1' });
+    const dos = standBasico('LEZL', '1', { rampa: 'R-4' });
+    assert.throws(
+      () => exportarStandsGRPlugin('LEZL', [uno, dos], undefined, FECHA_FIJA),
+      /designador 1 está repetido.*R-1.*R-4.*mismo designador/,
+    );
+    // Un duplicado desactivado no se exporta y no bloquea.
+    const texto = exportarStandsGRPlugin(
+      'LEZL',
+      [uno, { ...dos, activo: false }],
+      undefined,
+      FECHA_FIJA,
+    );
+    assert.equal((texto.match(/\nSTAND:LEZL:1:/g) ?? []).length, 1);
+    // La exportación conjunta aplica la misma regla.
+    assert.throws(
+      () =>
+        exportarVariosAeropuertosGRPlugin(
+          [
+            { icao: 'LEZL', stands: [uno, dos] },
+            { icao: 'LEMD', stands: [standBasico('LEMD', '1')] },
+          ],
+          FECHA_FIJA,
+        ),
+      /No se puede exportar LEZL: el designador 1 está repetido/,
+    );
   });
 
   it('lanza un error explícito si no se puede representar un rango o un BLOCKS', () => {

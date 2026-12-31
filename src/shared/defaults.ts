@@ -178,6 +178,23 @@ export function valoresGrPluginPorDefecto(): CamposGrPlugin & { radio: number } 
   };
 }
 
+// Stand nuevo creado a mano: sin coordenadas y con los valores por defecto.
+export function crearStandNuevo(icao: string, id: string): Stand {
+  return {
+    id,
+    icao,
+    designador: '',
+    rampa: DEFAULTS.rampa,
+    lat: Number.NaN,
+    lon: Number.NaN,
+    salida: DEFAULTS.salida,
+    maxAcft: DEFAULTS.maxAcft,
+    incompatibilidades: [],
+    ...valoresGrPluginPorDefecto(),
+    origen: 'grplugin',
+  };
+}
+
 // Devuelve los valores AIP por defecto de un stand sin datos del AIP.
 export function valoresAipPorDefecto(): CamposAip {
   return {

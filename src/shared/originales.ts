@@ -13,8 +13,7 @@ export type CampoOriginal =
   | 'lat'
   | 'lon'
   | 'incompatibilidades'
-  | keyof CamposGrPlugin
-  | 'radio';
+  | keyof CamposGrPlugin;
 
 export interface DiferenciaOriginal {
   fuente: FuenteOriginal;
@@ -78,7 +77,6 @@ const DEFINICIONES: readonly DefinicionCampo[] = [
     etiqueta: 'Incompatibilidades',
     fuentes: ['aip', 'grplugin'],
   },
-  { campo: 'radio', etiqueta: 'Radio', fuentes: ['grplugin'] },
   ...CAMPOS_GRPLUGIN.map(([campo, etiqueta]): DefinicionCampo => ({
     campo,
     etiqueta,

@@ -90,11 +90,15 @@ export function validarStand(stand: Stand, otrosDesignadores: readonly string[])
     errores.push(`Ya existe otro stand con el designador ${designador} en ${stand.icao}.`);
   }
 
-  if (!Number.isFinite(stand.lat) || stand.lat < -90 || stand.lat > 90) {
-    errores.push('La latitud debe estar entre -90 y 90.');
-  }
-  if (!Number.isFinite(stand.lon) || stand.lon < -180 || stand.lon > 180) {
-    errores.push('La longitud debe estar entre -180 y 180.');
+  // Latitud y longitud NaN a la vez = stand sin coordenadas (solo aviso al guardar).
+  const sinCoordenadas = Number.isNaN(stand.lat) && Number.isNaN(stand.lon);
+  if (!sinCoordenadas) {
+    if (!Number.isFinite(stand.lat) || stand.lat < -90 || stand.lat > 90) {
+      errores.push('La latitud debe estar entre -90 y 90.');
+    }
+    if (!Number.isFinite(stand.lon) || stand.lon < -180 || stand.lon > 180) {
+      errores.push('La longitud debe estar entre -180 y 180.');
+    }
   }
   if (!Number.isFinite(stand.radio) || stand.radio < 0 || stand.radio > 999.9) {
     errores.push('El radio debe estar entre 0 y 999.9 metros.');

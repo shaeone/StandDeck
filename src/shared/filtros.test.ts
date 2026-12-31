@@ -45,6 +45,22 @@ test('filtra por Schengen, no Schengen y cualquiera', () => {
   assert.deepEqual(ids({ schengen: '' }), ['a', 'b', 'c']);
 });
 
+test('filtra por CODE mínimo y CODE máximo exactos', () => {
+  const stands = [
+    crearStand('a', { codeMin: 'B', codeMax: 'D' }),
+    crearStand('b', { codeMin: 'C', codeMax: 'E' }),
+    crearStand('c', { codeMin: '', codeMax: '' }),
+  ];
+  const ids = (filtros: Partial<Filtros>): string[] =>
+    filtrarStands(stands, conFiltros(filtros)).map((stand) => stand.id);
+
+  assert.deepEqual(ids({ codeMin: 'B' }), ['a']);
+  assert.deepEqual(ids({ codeMax: 'E' }), ['b']);
+  assert.deepEqual(ids({ codeMin: 'C', codeMax: 'E' }), ['b']);
+  assert.deepEqual(ids({ codeMin: '', codeMax: '' }), ['a', 'b', 'c']);
+  assert.deepEqual(ids({ codeMin: 'F' }), []);
+});
+
 test('filtra por la prioridad exacta, incluida la prioridad 0', () => {
   const stands = [
     crearStand('negativa', { priority: -2 }),
@@ -61,24 +77,39 @@ test('filtra por la prioridad exacta, incluida la prioridad 0', () => {
   assert.deepEqual(ids(1), []);
 });
 
-test('filtra por WTC y USE según las categorías que admite el stand', () => {
+test('filtra por letras asignadas de WTC, USE y ENGINE TYPE', () => {
   const stands = [
-    crearStand('lm-ah', { wtc: 'LM', use: 'AH' }),
-    crearStand('sin-restriccion', { wtc: '', use: '' }),
-    crearStand('h-m', { wtc: 'H', use: 'M' }),
-    crearStand('minusculas', { wtc: 'lm', use: 'ah' }),
+    crearStand('lm-ah', { wtc: 'LM', use: 'AH', engineType: 'JT' }),
+    crearStand('sin-datos', { wtc: '', use: '', engineType: '' }),
+    crearStand('h-m', { wtc: 'H', use: 'M', engineType: 'P' }),
+    crearStand('minusculas', { wtc: 'lm', use: 'ah', engineType: 'jt' }),
   ];
   const ids = (filtros: Partial<Filtros>): string[] =>
     filtrarStands(stands, conFiltros(filtros)).map((stand) => stand.id);
 
-  // Un WTC/USE vacío admite todas las categorías.
-  assert.deepEqual(ids({ wtc: 'M' }), ['lm-ah', 'sin-restriccion', 'minusculas']);
-  assert.deepEqual(ids({ wtc: 'H' }), ['sin-restriccion', 'h-m']);
-  assert.deepEqual(ids({ wtc: 'J' }), ['sin-restriccion']);
-  assert.deepEqual(ids({ use: 'H' }), ['lm-ah', 'sin-restriccion', 'minusculas']);
-  assert.deepEqual(ids({ use: 'M' }), ['sin-restriccion', 'h-m']);
-  assert.deepEqual(ids({ use: 'A' }), ['lm-ah', 'sin-restriccion', 'minusculas']);
-  assert.deepEqual(ids({ use: 'T' }), ['sin-restriccion']);
+  // Marcar una letra muestra solo los stands que la tienen asignada.
+  assert.deepEqual(ids({ wtc: 'M' }), ['lm-ah', 'minusculas']);
+  assert.deepEqual(ids({ wtc: 'H' }), ['h-m']);
+  assert.deepEqual(ids({ wtc: 'J' }), []);
+  assert.deepEqual(ids({ use: 'H' }), ['lm-ah', 'minusculas']);
+  assert.deepEqual(ids({ use: 'M' }), ['h-m']);
+  assert.deepEqual(ids({ use: 'A' }), ['lm-ah', 'minusculas']);
+  assert.deepEqual(ids({ use: 'T' }), []);
+  assert.deepEqual(ids({ engineType: 'J' }), ['lm-ah', 'minusculas']);
+  assert.deepEqual(ids({ engineType: 'P' }), ['h-m']);
+  assert.deepEqual(ids({ engineType: 'E' }), []);
+  // Varias letras marcadas: stands con alguna de ellas asignada.
+  assert.deepEqual(ids({ wtc: 'LH' }), ['lm-ah', 'h-m', 'minusculas']);
+  assert.deepEqual(ids({ wtc: 'HJ' }), ['h-m']);
+  assert.deepEqual(ids({ use: 'HM' }), ['lm-ah', 'h-m', 'minusculas']);
+  assert.deepEqual(ids({ engineType: 'JP' }), ['lm-ah', 'h-m', 'minusculas']);
+  // Sin letras marcadas no filtra.
+  assert.deepEqual(ids({ wtc: '', use: '', engineType: '' }), [
+    'lm-ah',
+    'sin-datos',
+    'h-m',
+    'minusculas',
+  ]);
 });
 
 test('filtra por designador con comodines y alternativas', () => {

@@ -6,7 +6,9 @@ import '@geoman-io/leaflet-geoman-free';
 import type { Coordenada, Stand } from '../shared/types';
 import { ETIQUETA_SALIDA } from '../shared/defaults';
 import { designadoresIncompatibles } from '../shared/grplugin';
-import { colorTema, type TemaMapa } from '../shared/tema-mapa';
+import { tieneCoordenadas } from '../shared/coords';
+import { COLOR_SIN_DATOS, colorTema, type TemaMapa } from '../shared/tema-mapa';
+import type { GrupoIndicativos } from '../shared/grupos-indicativos';
 import {
   definicionCapaOsm,
   etiquetaElementoOsm,
@@ -23,6 +25,7 @@ export interface OpcionesMapa {
   onContextMenu: (id: string, evento: MouseEvent) => void;
   onSeleccionRectangulo: (ids: string[]) => void;
   onEditarGeometria: (id: string) => void;
+  onEditarGrupoIndicativos: (indicativos: string[]) => void;
 }
 
 export interface CambiosGeometria {
@@ -68,18 +71,23 @@ const CAPAS_MAPA: Record<TipoMapa, { url: string; atribucion: string; zoomMaximo
 
 const ZOOM_CENTRADO = 16;
 const ZOOM_GEOMETRIA = 17;
+// A partir de este zoom se muestra el designador al lado de cada marcador.
+const ZOOM_ETIQUETAS = 16;
 const PANE_OSM = 'osmAeropuerto';
+const PANE_GRUPOS = 'gruposIndicativos';
+const PANE_GRUPOS_ETIQUETAS = 'gruposIndicativosEtiquetas';
+const COLOR_GRUPO_BORDE = '#3b82f6';
 
-function crearIcono(
-  stand: Stand,
-  seleccionado: boolean,
-  tema: TemaMapa,
-  todos: readonly Stand[],
-): L.DivIcon {
-  const color = colorTema(stand, tema, todos);
+function crearIcono(stand: Stand, seleccionado: boolean, color: string): L.DivIcon {
+  const activo = stand.activo !== false;
+  const punto = activo
+    ? `<span class="stand-marker__punto" style="background:${color}"></span>`
+    : '<span class="stand-marker__punto stand-marker__punto--inactivo"></span>';
   return L.divIcon({
-    className: `stand-marker stand-marker--${stand.salida}${seleccionado ? ' stand-marker--seleccionado' : ''}`,
-    html: `<span class="stand-marker__punto" style="background:${color}"></span>`,
+    className: `stand-marker stand-marker--${stand.salida}${activo ? '' : ' stand-marker--inactivo'}${seleccionado ? ' stand-marker--seleccionado' : ''}`,
+    html:
+      punto +
+      `<span class="stand-marker__etiqueta">${escaparHtml(stand.designador)}</span>`,
     iconSize: [24, 24],
     iconAnchor: [12, 12],
     popupAnchor: [0, -10],
@@ -97,6 +105,7 @@ function contenidoPopup(stand: Stand): string {
         <dt>Máx. aeronave</dt><dd>${escaparHtml(stand.maxAcft || '—')}</dd>
         <dt>Salida</dt><dd>${ETIQUETA_SALIDA[stand.salida]}</dd>
         <dt>Incompat.</dt><dd>${incompat}</dd>
+        ${stand.activo === false ? '<dt>Estado</dt><dd>Desactivado (no se exporta)</dd>' : ''}
       </dl>
       <div class="popup-stand__acciones">
         <button type="button" class="popup-stand__editar" data-accion="editar-stand" data-id="${escaparHtml(stand.id)}">Editar stand</button>
@@ -170,6 +179,9 @@ export class MapaStands {
   private datosOsm: readonly ElementoOsmCapa[] = [];
   private capasOsm: readonly CapaOsmId[] = [];
   private readonly marcadores = new Map<string, L.Marker>();
+  private readonly capaGrupos: L.LayerGroup;
+  private readonly coloresGrupos = new Map<string, string>();
+  private agrupandoIndicativos = false;
   private readonly stands = new Map<string, Stand>();
   private readonly seleccionados = new Set<string>();
   private modoMasivo = false;
@@ -190,10 +202,12 @@ export class MapaStands {
   private readonly onContextMenu: (id: string, evento: MouseEvent) => void;
   private readonly onSeleccionRectangulo: (ids: string[]) => void;
   private readonly onEditarGeometria: (id: string) => void;
+  private readonly onEditarGrupoIndicativos: (indicativos: string[]) => void;
   private readonly capaGeometriaPoligono: L.LayerGroup;
   private readonly capaGeometriaCirculo: L.LayerGroup;
   private geometria: EstadoGeometria | null = null;
   private marcadorOculto: string | null = null;
+  private seleccionPosicion: ((evento: L.LeafletMouseEvent) => void) | null = null;
 
   constructor(contenedor: HTMLElement, opciones: OpcionesMapa) {
     this.onSeleccion = opciones.onSeleccion;
@@ -202,6 +216,7 @@ export class MapaStands {
     this.onContextMenu = opciones.onContextMenu;
     this.onSeleccionRectangulo = opciones.onSeleccionRectangulo;
     this.onEditarGeometria = opciones.onEditarGeometria;
+    this.onEditarGrupoIndicativos = opciones.onEditarGrupoIndicativos;
     this.onMouseDownMapa = (evento) => this.iniciarArrastre(evento);
     this.onMouseMoveDocumento = (evento) => this.moverArrastre(evento);
     this.onMouseUpDocumento = (evento) => this.soltarArrastre(evento);
@@ -227,10 +242,20 @@ export class MapaStands {
     });
     this.mapa = L.map(contenedor, { zoomControl: true, minZoom: 3, maxZoom: 20 });
     this.mapa.setView([40.4, -3.6], 6);
+    this.mapa.on('zoomend', () => this.actualizarEtiquetasZoom());
+    this.actualizarEtiquetasZoom();
     // Panel propio para las capas OSM: encima de las teselas y debajo de los stands.
     this.mapa.createPane(PANE_OSM);
     const paneOsm = this.mapa.getPane(PANE_OSM);
     if (paneOsm !== undefined) paneOsm.style.zIndex = '350';
+    // Polígonos de grupos por indicativos: encima de OSM y debajo de los stands.
+    this.mapa.createPane(PANE_GRUPOS);
+    const paneGrupos = this.mapa.getPane(PANE_GRUPOS);
+    if (paneGrupos !== undefined) paneGrupos.style.zIndex = '360';
+    // Etiquetas de los grupos: encima de los marcadores.
+    this.mapa.createPane(PANE_GRUPOS_ETIQUETAS);
+    const paneGruposEtiquetas = this.mapa.getPane(PANE_GRUPOS_ETIQUETAS);
+    if (paneGruposEtiquetas !== undefined) paneGruposEtiquetas.style.zIndex = '650';
 
     this.aplicarClaseTipoMapa();
     this.capaBase = this.crearCapaBase(this.tipoMapa);
@@ -238,6 +263,7 @@ export class MapaStands {
 
     this.capaOsm = L.layerGroup();
     this.capa = L.layerGroup().addTo(this.mapa);
+    this.capaGrupos = L.layerGroup();
     this.capaGeometriaPoligono = L.layerGroup();
     this.capaGeometriaCirculo = L.layerGroup();
     this.mapa.pm.setLang('es');
@@ -274,6 +300,7 @@ export class MapaStands {
     if (this.modoMasivo === activo) return;
     this.modoMasivo = activo;
     if (activo) {
+      this.cancelarSeleccionPosicion();
       this.mapa.dragging.disable();
       this.activarDibujoGeoman();
     } else {
@@ -413,6 +440,10 @@ export class MapaStands {
     this.mapa.closePopup();
     this.limpiarArrastre();
     this.capa.clearLayers();
+    this.capaGrupos.clearLayers();
+    if (this.mapa.hasLayer(this.capaGrupos)) this.mapa.removeLayer(this.capaGrupos);
+    this.coloresGrupos.clear();
+    this.agrupandoIndicativos = false;
     this.marcadores.clear();
     this.stands.clear();
     this.seleccionados.clear();
@@ -422,8 +453,11 @@ export class MapaStands {
     }
 
     for (const stand of stands) {
+      this.stands.set(stand.id, stand);
+      // Sin coordenadas: el stand está en el listado, pero no tiene marcador en el mapa.
+      if (!tieneCoordenadas(stand)) continue;
       const marcador = L.marker([stand.lat, stand.lon], {
-        icon: crearIcono(stand, false, this.tema, stands),
+        icon: crearIcono(stand, false, this.colorStand(stand, this.tema, stands)),
         keyboard: false,
         pmIgnore: true,
         title: `${stand.designador} · ${stand.maxAcft}`,
@@ -444,7 +478,6 @@ export class MapaStands {
       });
       marcador.on('dblclick', () => this.onEditar(stand.id));
       this.marcadores.set(stand.id, marcador);
-      this.stands.set(stand.id, stand);
     }
   }
 
@@ -576,15 +609,101 @@ export class MapaStands {
     return conTooltip(poligono, texto);
   }
 
-  // Cambia el campo que colorea los marcadores (salida, Schengen, prioridad, WTC o USE).
+  private colorStand(stand: Stand, tema: TemaMapa, todos: readonly Stand[]): string {
+    if (this.agrupandoIndicativos) return this.coloresGrupos.get(stand.id) ?? COLOR_SIN_DATOS;
+    return colorTema(stand, tema, todos);
+  }
+
+  // Cambia el campo que colorea los marcadores (salida, Schengen, prioridad, WTC,
+  // USE, CODE mínimo o CODE máximo).
   setTema(tema: TemaMapa): void {
     this.tema = tema;
     const todos = [...this.stands.values()];
     this.marcadores.forEach((marcador, id) => {
       const stand = this.stands.get(id);
       if (stand === undefined) return;
-      marcador.setIcon(crearIcono(stand, this.seleccionados.has(id), tema, todos));
+      marcador.setIcon(crearIcono(stand, this.seleccionados.has(id), this.colorStand(stand, tema, todos)));
     });
+  }
+
+  // Agrupa los stands visibles por indicativos comunes: colorea cada grupo y
+  // dibuja un polígono azul discontinuo alrededor de los stands más cercanos de
+  // cada grupo, con sus indicativos en la esquina inferior derecha. null quita
+  // la agrupación y vuelve al tema normal.
+  setGruposIndicativos(grupos: readonly GrupoIndicativos[] | null): void {
+    this.agrupandoIndicativos = grupos !== null;
+    this.coloresGrupos.clear();
+    this.capaGrupos.clearLayers();
+    if (grupos !== null) {
+      for (const grupo of grupos) {
+        for (const id of grupo.ids) this.coloresGrupos.set(id, grupo.color);
+        for (const poligono of grupo.poligonos) {
+          const capa = L.polygon(
+            poligono.puntos.map((punto) => [punto.lat, punto.lon] as [number, number]),
+            {
+              pane: PANE_GRUPOS,
+              color: COLOR_GRUPO_BORDE,
+              weight: 2,
+              opacity: 0.95,
+              dashArray: '8 6',
+              fillColor: COLOR_GRUPO_BORDE,
+              fillOpacity: 0.06,
+              interactive: false,
+            },
+          );
+          const etiqueta = L.marker([poligono.etiqueta.lat, poligono.etiqueta.lon], {
+            pane: PANE_GRUPOS_ETIQUETAS,
+            interactive: true,
+            keyboard: false,
+            icon: L.divIcon({
+              className: 'grupo-indicativos-marca',
+              html: `<button type="button" class="grupo-indicativos__etiqueta" title="Edita todos los stands con ${escaparHtml(poligono.indicativos.join(', '))}">${escaparHtml(poligono.indicativos.join(', '))}</button>`,
+              iconSize: [0, 0],
+              iconAnchor: [0, 0],
+            }),
+          });
+          // Al pasar el ratón por la etiqueta se resalta el polígono afectado.
+          etiqueta.on('mouseover', () => {
+            capa.bringToFront();
+            capa.setStyle({
+              color: '#60a5fa',
+              weight: 4,
+              opacity: 1,
+              fillColor: COLOR_GRUPO_BORDE,
+              fillOpacity: 0.18,
+            });
+          });
+          etiqueta.on('mouseout', () => {
+            capa.setStyle({
+              color: COLOR_GRUPO_BORDE,
+              weight: 2,
+              opacity: 0.95,
+              fillColor: COLOR_GRUPO_BORDE,
+              fillOpacity: 0.06,
+            });
+          });
+          etiqueta.on('click', () => this.onEditarGrupoIndicativos(poligono.indicativos));
+          this.capaGrupos.addLayer(capa);
+          this.capaGrupos.addLayer(etiqueta);
+        }
+      }
+    }
+    if (this.capaGrupos.getLayers().length > 0) this.capaGrupos.addTo(this.mapa);
+    else if (this.mapa.hasLayer(this.capaGrupos)) this.mapa.removeLayer(this.capaGrupos);
+    const todos = [...this.stands.values()];
+    this.marcadores.forEach((marcador, id) => {
+      const stand = this.stands.get(id);
+      if (stand === undefined) return;
+      marcador.setIcon(
+        crearIcono(stand, this.seleccionados.has(id), this.colorStand(stand, this.tema, todos)),
+      );
+    });
+  }
+
+  // Muestra u oculta las etiquetas de designador según el zoom actual.
+  private actualizarEtiquetasZoom(): void {
+    const mostrar = this.mapa.getZoom() >= ZOOM_ETIQUETAS;
+    this.mapa.getContainer().classList.toggle('mapa--etiquetas', mostrar);
   }
 
   // Muestra solo los marcadores indicados (resultado de los filtros).
@@ -613,7 +732,7 @@ export class MapaStands {
       const datos = this.stands.get(id);
       if (marcador === undefined || datos === undefined) continue;
       const seleccionado = ids.has(id);
-      marcador.setIcon(crearIcono(datos, seleccionado, this.tema, todos));
+      marcador.setIcon(crearIcono(datos, seleccionado, this.colorStand(datos, this.tema, todos)));
       marcador.setZIndexOffset(seleccionado ? 1000 : 0);
     }
 
@@ -627,21 +746,58 @@ export class MapaStands {
     this.mapa.setView(marcador.getLatLng(), Math.max(this.mapa.getZoom(), ZOOM_CENTRADO), { animate: true });
   }
 
+  centrarEnPunto(lat: number, lon: number): void {
+    this.mapa.setView([lat, lon], Math.max(this.mapa.getZoom(), ZOOM_CENTRADO), { animate: true });
+  }
+
+  // Modo "Seleccionar en mapa": el siguiente clic sobre el mapa devuelve lat/lon.
+  iniciarSeleccionPosicion(onElegir: (lat: number, lon: number) => void): void {
+    this.cancelarSeleccionPosicion();
+    const onClick = (evento: L.LeafletMouseEvent): void => {
+      if (this.seleccionPosicion !== onClick) return;
+      const lat = Math.round(evento.latlng.lat * 1e6) / 1e6;
+      const lon = Math.round(evento.latlng.lng * 1e6) / 1e6;
+      this.cancelarSeleccionPosicion();
+      onElegir(lat, lon);
+    };
+    this.seleccionPosicion = onClick;
+    this.mapa.on('click', onClick);
+    this.mapa.getContainer().classList.add('mapa--seleccionando-posicion');
+  }
+
+  cancelarSeleccionPosicion(): void {
+    const onClick = this.seleccionPosicion;
+    if (onClick === null) return;
+    this.seleccionPosicion = null;
+    this.mapa.off('click', onClick);
+    this.mapa.getContainer().classList.remove('mapa--seleccionando-posicion');
+  }
+
   // --- Edición de geometría (posición, radio y COORD) ------------------------
 
   iniciarGeometria(stand: Stand, opciones: OpcionesGeometria): void {
+    this.cancelarSeleccionPosicion();
     this.salirGeometria();
     if (this.modoMasivo) this.activarModoMasivo(false);
 
-    let lat = Number.isFinite(stand.lat) ? stand.lat : 0;
-    let lon = Number.isFinite(stand.lon) ? stand.lon : 0;
-    if (stand.coord.length > 0 && (lat === 0 || lon === 0)) {
+    // Sin coordenadas: el editor de geometría empieza en el centro del mapa o
+    // en el centro del polígono COORD si lo hay.
+    let lat: number;
+    let lon: number;
+    if (tieneCoordenadas(stand)) {
+      lat = stand.lat;
+      lon = stand.lon;
+    } else if (stand.coord.length > 0) {
       const suma = stand.coord.reduce(
         (acumulador, punto) => ({ lat: acumulador.lat + punto.lat, lon: acumulador.lon + punto.lon }),
         { lat: 0, lon: 0 },
       );
       lat = suma.lat / stand.coord.length;
       lon = suma.lon / stand.coord.length;
+    } else {
+      const centro = this.mapa.getCenter();
+      lat = centro.lat;
+      lon = centro.lng;
     }
     const radio =
       Number.isFinite(stand.radio) && stand.radio >= 0 && stand.radio <= 999.9 ? stand.radio : 32;

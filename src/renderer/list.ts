@@ -1,5 +1,6 @@
 // Lista tabular de stands: ordenación por cabecera, selección de filas y sincronización con el mapa.
 import type { Stand } from '../shared/types';
+import { tieneCoordenadas } from '../shared/coords';
 import { ETIQUETA_PRIORIDAD, ETIQUETA_SALIDA } from '../shared/defaults';
 import { designadoresIncompatibles } from '../shared/grplugin';
 import { escaparHtml } from './util';
@@ -29,6 +30,8 @@ export interface ElementosLista {
 export interface OpcionesLista {
   onSeleccion: (id: string, ctrlOMeta: boolean, shift: boolean) => void;
   onOrdenar: (campo: CampoOrden) => void;
+  onSeleccionarEnMapa: (id: string) => void;
+  onAlternarActivo: (id: string) => void;
   onEditar: (id: string) => void;
   onEliminar: (id: string) => void;
   onContextMenu: (id: string, evento: MouseEvent) => void;
@@ -63,7 +66,25 @@ export class ListaStands {
     // Delegación de eventos: las filas se regeneran en cada render.
     elementos.cuerpo.addEventListener('click', (evento) => {
       const objetivo = evento.target instanceof Element ? evento.target : null;
-      // Los botones de la fila no seleccionan: editan o piden confirmación.
+      // Los botones de la fila no seleccionan: activan, eligen posición, editan o piden confirmación.
+      const botonActivo = objetivo?.closest('[data-accion="alternar-activo"]') ?? null;
+      if (botonActivo !== null) {
+        const idActivo = this.idDeFila(botonActivo);
+        if (idActivo !== null) {
+          evento.stopPropagation();
+          this.opciones.onAlternarActivo(idActivo);
+          return;
+        }
+      }
+      const botonMapa = objetivo?.closest('[data-accion="seleccionar-en-mapa"]') ?? null;
+      if (botonMapa !== null) {
+        const idMapa = this.idDeFila(botonMapa);
+        if (idMapa !== null) {
+          evento.stopPropagation();
+          this.opciones.onSeleccionarEnMapa(idMapa);
+          return;
+        }
+      }
       if (objetivo?.closest('[data-accion="editar"]') != null) {
         const idEditar = this.idDeFila(objetivo);
         if (idEditar !== null) {
@@ -122,6 +143,7 @@ export class ListaStands {
     seleccionadoId: string | null,
     orden: Orden,
     mensajeVacio?: string,
+    alertas?: ReadonlyMap<string, 'error' | 'aviso'>,
   ): void {
     const { cuerpo, tabla, contador, vacia, cabeceras } = this.elementos;
 
@@ -140,7 +162,14 @@ export class ListaStands {
           : (mensajeVacio ?? 'No hay stands cargados.');
     } else {
       cuerpo.innerHTML = filas
-        .map((stand) => this.filaHtml(stand, seleccionados.has(stand.id), stand.id === seleccionadoId))
+        .map((stand) =>
+          this.filaHtml(
+            stand,
+            seleccionados.has(stand.id),
+            stand.id === seleccionadoId,
+            alertas?.get(stand.id),
+          ),
+        )
         .join('');
       cuerpo
         .querySelector<HTMLTableRowElement>('tr.seleccionada--principal')?.scrollIntoView({ block: 'nearest' });
@@ -165,8 +194,19 @@ export class ListaStands {
     return fila?.dataset['id'] ?? null;
   }
 
-  private filaHtml(stand: Stand, seleccionada: boolean, principal: boolean): string {
-    const clases = [seleccionada ? 'seleccionada' : '', principal ? 'seleccionada--principal' : '']
+  private filaHtml(
+    stand: Stand,
+    seleccionada: boolean,
+    principal: boolean,
+    alerta: 'error' | 'aviso' | undefined,
+  ): string {
+    const activo = stand.activo !== false;
+    const clases = [
+      seleccionada ? 'seleccionada' : '',
+      principal ? 'seleccionada--principal' : '',
+      alerta !== undefined ? `fila--alerta fila--alerta--${alerta}` : '',
+      activo ? '' : 'fila--inactiva',
+    ]
       .filter((clase) => clase !== '')
       .join(' ');
     const claseHtml = clases === '' ? '' : ` class="${clases}"`;
@@ -178,6 +218,10 @@ export class ListaStands {
     const tituloSalida = stand.salida === 'ambas' ? ' title="Salida autónoma y remolcada posibles"' : '';
     const uso = stand.use !== '' ? escaparHtml(stand.use) : '<span class="vacio">—</span>';
     const tituloPrioridad = ETIQUETA_PRIORIDAD[String(stand.priority)] ?? '';
+    const botonMapa = !tieneCoordenadas(stand)
+      ? `<button type="button" class="boton-mapa-posicion" data-accion="seleccionar-en-mapa" title="Elige la posición de este stand haciendo clic en el mapa" aria-label="Seleccionar en mapa la posición del stand ${escaparHtml(stand.designador)}">Seleccionar en mapa</button>`
+      : '';
+    const botonActivo = `<button type="button" class="boton-activo${activo ? '' : ' boton-activo--inactivo'}" data-accion="alternar-activo" aria-pressed="${activo ? 'true' : 'false'}" title="${activo ? 'Desactivar stand: se ve en el mapa, pero no se exporta a GRPlugin' : 'Activar stand para exportarlo a GRPlugin'}" aria-label="${activo ? 'Desactivar' : 'Activar'} stand ${escaparHtml(stand.designador)}">${activo ? 'Activo' : 'Inactivo'}</button>`;
     return `<tr data-id="${escaparHtml(stand.id)}" tabindex="0" aria-selected="${seleccionada}"${claseHtml}>
       <td class="col-designador">${escaparHtml(stand.designador)}</td>
       <td>${escaparHtml(stand.rampa || '—')}</td>
@@ -186,7 +230,7 @@ export class ListaStands {
       <td class="col-use">${uso}</td>
       <td class="col-prioridad" title="${escaparHtml(tituloPrioridad)}">${textoPrioridad(stand.priority)}</td>
       <td class="col-incompat">${incompat}</td>
-      <td class="col-acciones"><span class="acciones-fila"><button type="button" class="boton-editar" data-accion="editar" title="Editar stand (doble clic)" aria-label="Editar stand ${escaparHtml(stand.designador)}">✎</button><button type="button" class="boton-eliminar" data-accion="eliminar" title="Eliminar stand (Supr)" aria-label="Eliminar stand ${escaparHtml(stand.designador)}">✕</button></span></td>
+      <td class="col-acciones"><span class="acciones-fila">${botonActivo}${botonMapa}<button type="button" class="boton-editar" data-accion="editar" title="Editar stand (doble clic)" aria-label="Editar stand ${escaparHtml(stand.designador)}">✎</button><button type="button" class="boton-eliminar" data-accion="eliminar" title="Eliminar stand (Supr)" aria-label="Eliminar stand ${escaparHtml(stand.designador)}">✕</button></span></td>
     </tr>`;
   }
 }

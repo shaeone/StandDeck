@@ -180,6 +180,39 @@ describe('normalizarStandGuardado · migración desde la Fase 2', () => {
     assert.deepEqual(conOriginal.grpluginOriginal?.blocks, []);
   });
 
+  it('acepta un stand sin coordenadas guardadas (lat/lon null)', () => {
+    const stand = normalizarStandGuardado({ ...standBase(), lat: null, lon: null }, 'LEMD');
+    assert.equal(Number.isNaN(stand.lat), true);
+    assert.equal(Number.isNaN(stand.lon), true);
+  });
+
+  it('acepta un stand sin coordenadas en memoria (lat/lon NaN) y tras guardarlo en JSON', () => {
+    const stand = normalizarStandGuardado(
+      { ...standBase(), lat: Number.NaN, lon: Number.NaN },
+      'LEMD',
+    );
+    assert.equal(Number.isNaN(stand.lat), true);
+    assert.equal(Number.isNaN(stand.lon), true);
+    const recargado = normalizarStandGuardado(JSON.parse(JSON.stringify(stand)), 'LEMD');
+    assert.equal(Number.isNaN(recargado.lat), true);
+    assert.equal(Number.isNaN(recargado.lon), true);
+    assert.throws(
+      () => normalizarStandGuardado({ ...standBase(), lat: Number.NaN, lon: -3.5 }, 'LEMD'),
+      /no es válido \(lat\/lon/,
+    );
+  });
+
+  it('conserva el estado activo o desactivado al guardar y recargar', () => {
+    const activo = normalizarStandGuardado(standBase(), 'LEMD');
+    assert.equal(activo.activo, undefined);
+    const inactivo = normalizarStandGuardado({ ...standBase(), activo: false }, 'LEMD');
+    assert.equal(inactivo.activo, false);
+    const recargado = normalizarStandGuardado(JSON.parse(JSON.stringify(inactivo)), 'LEMD');
+    assert.equal(recargado.activo, false);
+    const reactivado = normalizarStandGuardado({ ...recargado, activo: true }, 'LEMD');
+    assert.equal(reactivado.activo, true);
+  });
+
   it('rechaza un stand con aeropuerto incorrecto o campos imprescindibles no válidos', () => {
     assert.throws(() => normalizarStandGuardado(standBase(), 'LEPA'), /no es válido \(icao/);
     assert.throws(
@@ -227,6 +260,8 @@ describe('validarStand', () => {
   it('valida coordenadas, radio y restricciones de letras', () => {
     assert.match(validarStand(standBase({ lat: 91 }), []).join('\n'), /latitud/);
     assert.match(validarStand(standBase({ lon: -181 }), []).join('\n'), /longitud/);
+    // Sin coordenadas (lat y lon NaN): válido; el aviso lo da la aplicación.
+    assert.deepEqual(validarStand(standBase({ lat: Number.NaN, lon: Number.NaN }), []), []);
     assert.match(validarStand(standBase({ radio: -1 }), []).join('\n'), /radio/);
     assert.match(validarStand(standBase({ use: 'AZ' }), []).join('\n'), /USE solo admite/);
     assert.match(validarStand(standBase({ wtc: 'HC' }), []).join('\n'), /WTC solo admite/);

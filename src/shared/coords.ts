@@ -149,6 +149,11 @@ function formatearComponenteDMS(valor: number, tipo: 'lat' | 'lon'): string {
   return `${grados}*${dosDigitos(partes.minutos)}*${dosDigitos(partes.segundos)}.${dosDigitos(partes.fraccion)}"${hemisferio}`;
 }
 
+// Indica si el par lat/lon tiene coordenadas numéricas utilizables.
+export function tieneCoordenadas(valor: { lat: number; lon: number }): boolean {
+  return Number.isFinite(valor.lat) && Number.isFinite(valor.lon);
+}
+
 function validarCoordenada(lat: number, lon: number): void {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
     throw new Error('Coordenada no válida: latitud y longitud deben ser números finitos');

@@ -143,11 +143,22 @@ export function analizarSalud(stands: readonly Stand[]): ProblemaSalud[] {
   const posiciones = new Map<string, Stand>();
   for (const stand of stands) {
     const claveDesignador = stand.designador.trim().toUpperCase();
-    if ((cuantosDesignador.get(claveDesignador) ?? 0) > 1) {
-      agregar('error', 'designador-duplicado', stand, `Designador duplicado: "${stand.designador}".`);
+    const totalDesignador = cuantosDesignador.get(claveDesignador) ?? 0;
+    if (totalDesignador > 1) {
+      const rampa = stand.rampa.trim();
+      agregar(
+        'error',
+        'designador-duplicado',
+        stand,
+        `Stand duplicado: hay ${totalDesignador} stands con el designador "${stand.designador}"` +
+          `${rampa === '' ? '' : ` (rampa ${rampa})`}; GRPlugin no admite designadores repetidos.`,
+      );
     }
 
-    if (!Number.isFinite(stand.lat) || stand.lat < -90 || stand.lat > 90 || !Number.isFinite(stand.lon) || stand.lon < -180 || stand.lon > 180) {
+    const sinCoordenadas = !Number.isFinite(stand.lat) && !Number.isFinite(stand.lon);
+    if (sinCoordenadas) {
+      agregar('aviso', 'coordenadas', stand, 'Sin coordenadas: el stand no se muestra en el mapa.');
+    } else if (!Number.isFinite(stand.lat) || stand.lat < -90 || stand.lat > 90 || !Number.isFinite(stand.lon) || stand.lon < -180 || stand.lon > 180) {
       agregar('error', 'coordenadas', stand, 'Latitud o longitud fuera de rango.');
     } else {
       const clavePosicion = `${stand.lat.toFixed(5)},${stand.lon.toFixed(5)}`;

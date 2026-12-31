@@ -322,10 +322,27 @@ export function normalizarStandGuardado(datos: unknown, icaoEsperado: string): S
   if (icao !== icaoEsperado) errorStand('icao', `es "${icao}" y se esperaba "${icaoEsperado}"`);
   const designador = texto(datos['designador']).trim();
   if (designador === '') errorStand('designador', 'está vacío');
-  const lat = numeroONull(datos['lat']);
-  const lon = numeroONull(datos['lon']);
-  if (lat === null || lon === null) errorStand('lat/lon', 'no son números válidos');
-  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) errorStand('lat/lon', 'están fuera de rango');
+  // Sin latitud ni longitud (null, ausentes o NaN en memoria) = stand sin coordenadas.
+  const latCruda = datos['lat'];
+  const lonCruda = datos['lon'];
+  const coordenadaAusente = (valor: unknown): boolean =>
+    valor === null || valor === undefined || (typeof valor === 'number' && Number.isNaN(valor));
+  const sinCoordenadas = coordenadaAusente(latCruda) && coordenadaAusente(lonCruda);
+  let lat: number;
+  let lon: number;
+  if (sinCoordenadas) {
+    lat = Number.NaN;
+    lon = Number.NaN;
+  } else {
+    const latLeida = numeroONull(latCruda);
+    const lonLeida = numeroONull(lonCruda);
+    if (latLeida === null || lonLeida === null) errorStand('lat/lon', 'no son números válidos');
+    if (latLeida < -90 || latLeida > 90 || lonLeida < -180 || lonLeida > 180) {
+      errorStand('lat/lon', 'están fuera de rango');
+    }
+    lat = latLeida;
+    lon = lonLeida;
+  }
 
   const salidaCruda = datos['salida'];
   const salida: Salida = (SALIDAS as readonly string[]).includes(salidaCruda as string)
@@ -354,6 +371,7 @@ export function normalizarStandGuardado(datos: unknown, icaoEsperado: string): S
     blocks: separado.blocks,
     origen,
   };
+  if (typeof datos['activo'] === 'boolean') stand.activo = datos['activo'];
   if (esObjeto(datos['aipOriginal'])) {
     stand.aipOriginal = { ...(datos['aipOriginal'] as unknown as StandAIP) };
   }
@@ -402,6 +420,8 @@ function lineaCode(stand: Stand | StandGRPlugin): string | null {
 
 // Líneas de un bloque STAND en el orden fijo de la guía (3.6).
 export function lineasDeStandGRPlugin(stand: Stand | StandGRPlugin): string[] {
+  // Un stand desactivado nunca se extrae a los datos de GRPlugin.
+  if ('activo' in stand && stand.activo === false) return [];
   const lineas: string[] = [];
   if (stand.coord.length > 0) {
     lineas.push(`STAND:${stand.icao}:${stand.designador}`);
@@ -409,11 +429,14 @@ export function lineasDeStandGRPlugin(stand: Stand | StandGRPlugin): string[] {
       const formateada = formatearCoordenadaGRPlugin(punto.lat, punto.lon);
       lineas.push(`COORD:${formateada.lat}:${formateada.lon}`);
     }
-  } else {
+  } else if (Number.isFinite(stand.lat) && Number.isFinite(stand.lon)) {
     const formateada = formatearCoordenadaGRPlugin(stand.lat, stand.lon);
     lineas.push(
       `STAND:${stand.icao}:${stand.designador}:${formateada.lat}:${formateada.lon}:${Math.round(stand.radio)}`,
     );
+  } else {
+    // Stand sin coordenadas ni COORD: se exporta el bloque sin posición.
+    lineas.push(`STAND:${stand.icao}:${stand.designador}`);
   }
 
   if (stand.heading !== null) {
@@ -500,6 +523,29 @@ export function lineasDeStandGRPlugin(stand: Stand | StandGRPlugin): string[] {
   return lineas;
 }
 
+// GRPlugin identifica los parking por su designador: nunca se exportan dos
+// stand con el mismo designador en un aeropuerto.
+function comprobarDesignadoresUnicos(stands: readonly Stand[], codigo: string): void {
+  const vistos = new Map<string, Stand>();
+  for (const stand of stands) {
+    const clave = stand.designador.trim().toUpperCase();
+    const previo = vistos.get(clave);
+    if (previo !== undefined) {
+      const rampaPrevia = previo.rampa.trim();
+      const rampaActual = stand.rampa.trim();
+      const rampas =
+        rampaPrevia === '' && rampaActual === ''
+          ? ''
+          : ` (rampas ${rampaPrevia === '' ? '—' : rampaPrevia} y ${rampaActual === '' ? '—' : rampaActual})`;
+      throw new Error(
+        `No se puede exportar ${codigo}: el designador ${stand.designador} está repetido${rampas}; ` +
+          'GRPlugin no admite dos parking con el mismo designador',
+      );
+    }
+    vistos.set(clave, stand);
+  }
+}
+
 // Genera el contenido completo de un fichero GRpluginStands.txt para un aeropuerto:
 // cabecera, GROUP, bloques STAND y STANDLIST del aeropuerto.
 export function exportarStandsGRPlugin(
@@ -509,14 +555,16 @@ export function exportarStandsGRPlugin(
   fecha: Date = new Date(),
 ): string {
   const codigo = icao.trim().toUpperCase();
-  for (const stand of stands) {
+  const exportables = stands.filter((stand) => stand.activo !== false);
+  for (const stand of exportables) {
     if (stand.icao !== codigo) {
       throw new Error(`No se puede exportar: el stand ${stand.designador} no pertenece a ${codigo}`);
     }
   }
+  comprobarDesignadoresUnicos(exportables, codigo);
   const lineas: string[] = [
     '// Generado por StandDeck',
-    `// Aeropuerto: ${codigo} · ${stands.length} stands · ${fecha.toISOString()}`,
+    `// Aeropuerto: ${codigo} · ${exportables.length} stands · ${fecha.toISOString()}`,
     '',
   ];
   if (globales !== undefined) {
@@ -528,7 +576,7 @@ export function exportarStandsGRPlugin(
       lineas.push('');
     }
   }
-  for (const stand of stands) {
+  for (const stand of exportables) {
     lineas.push(...lineasDeStandGRPlugin(stand));
     lineas.push('');
   }
@@ -578,8 +626,13 @@ export function exportarVariosAeropuertosGRPlugin(
   fecha: Date = new Date(),
 ): string {
   if (aeropuertos.length === 0) throw new Error('No hay aeropuertos que exportar');
+  // Los stands desactivados no se incluyen nunca en el fichero.
+  const exportables = aeropuertos.map((aeropuerto) => ({
+    ...aeropuerto,
+    stands: aeropuerto.stands.filter((stand) => stand.activo !== false),
+  }));
   const codigos: string[] = [];
-  for (const aeropuerto of aeropuertos) {
+  for (const aeropuerto of exportables) {
     const codigo = aeropuerto.icao.trim().toUpperCase();
     if (codigos.includes(codigo)) {
       throw new Error(`No se puede exportar: el aeropuerto ${codigo} está repetido`);
@@ -590,21 +643,22 @@ export function exportarVariosAeropuertosGRPlugin(
         throw new Error(`No se puede exportar: el stand ${stand.designador} no pertenece a ${codigo}`);
       }
     }
+    comprobarDesignadoresUnicos(aeropuerto.stands, codigo);
   }
-  const total = aeropuertos.reduce((suma, aeropuerto) => suma + aeropuerto.stands.length, 0);
-  const detalle = aeropuertos
+  const total = exportables.reduce((suma, aeropuerto) => suma + aeropuerto.stands.length, 0);
+  const detalle = exportables
     .map((aeropuerto) => `${aeropuerto.icao.trim().toUpperCase()} (${aeropuerto.stands.length})`)
     .join(', ');
   const lineas: string[] = [
     '// Generado por StandDeck',
-    `// Aeropuertos: ${detalle} · ${aeropuertos.length} aeropuerto${aeropuertos.length === 1 ? '' : 's'} · ${total} stands · ${fecha.toISOString()}`,
+    `// Aeropuertos: ${detalle} · ${exportables.length} aeropuerto${exportables.length === 1 ? '' : 's'} · ${total} stands · ${fecha.toISOString()}`,
     '',
   ];
-  const grupos = lineasGruposConjuntos(aeropuertos);
+  const grupos = lineasGruposConjuntos(exportables);
   if (grupos.length > 0) {
     lineas.push(...grupos, '');
   }
-  for (const aeropuerto of aeropuertos) {
+  for (const aeropuerto of exportables) {
     const codigo = aeropuerto.icao.trim().toUpperCase();
     for (const stand of aeropuerto.stands) {
       lineas.push(...lineasDeStandGRPlugin(stand), '');

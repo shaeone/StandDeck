@@ -31,6 +31,14 @@ test('un aeropuerto correcto no tiene problemas', () => {
   assert.deepEqual(analizarSalud(stands), []);
 });
 
+test('un stand sin coordenadas es un aviso, no un error', () => {
+  const problemas = analizarSalud([crearStand('A1', { lat: Number.NaN, lon: Number.NaN })]);
+  assert.equal(problemas.length, 1);
+  assert.equal(problemas[0]?.severidad, 'aviso');
+  assert.equal(problemas[0]?.codigo, 'coordenadas');
+  assert.match(problemas[0]?.mensaje ?? '', /Sin coordenadas/);
+});
+
 test('detecta errores que impiden exportar', () => {
   const problemas = analizarSalud([
     crearStand('A1', { wingspanMin: 20, wingspanMax: null, codeMin: 'F', codeMax: 'C' }),
@@ -150,6 +158,20 @@ test('avisa de LIMITS contradictorios (por debajo del mínimo) y de LIMITS mutuo
   assert.equal(mutuos.length, 1);
   assert.equal(mutuos[0]?.standId, 'B1');
   assert.match(mutuos[0]?.mensaje ?? '', /B1 limita a B4 y B4 limita a B1/);
+});
+
+test('avisa de stands duplicados aunque tengan rampas distintas', () => {
+  const problemas = analizarSalud([
+    crearStand('A1', { rampa: 'R-1', lat: 40.47 }),
+    crearStand('A1', { rampa: 'R-4', lat: 40.48 }),
+  ]);
+  const duplicados = problemas.filter((p) => p.codigo === 'designador-duplicado');
+  assert.equal(duplicados.length, 2);
+  assert.ok(duplicados.every((p) => p.severidad === 'error'));
+  assert.ok(duplicados.every((p) => /Stand duplicado: hay 2 stands con el designador "A1"/.test(p.mensaje)));
+  assert.ok(duplicados.some((p) => /rampa R-1/.test(p.mensaje)));
+  assert.ok(duplicados.some((p) => /rampa R-4/.test(p.mensaje)));
+  assert.ok(duplicados.every((p) => /GRPlugin no admite designadores repetidos/.test(p.mensaje)));
 });
 
 test('ordena primero los errores y después los avisos por designador', () => {

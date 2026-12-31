@@ -4,7 +4,15 @@ import type { RestriccionSchengen, Salida, Stand } from './types';
 import { ETIQUETA_SALIDA } from './defaults';
 import type { Filtros } from './filtros';
 
-export type TemaMapa = 'salida' | 'schengen' | 'prioridad' | 'wtc' | 'use';
+export type TemaMapa =
+  | 'salida'
+  | 'schengen'
+  | 'prioridad'
+  | 'wtc'
+  | 'use'
+  | 'engineType'
+  | 'codeMin'
+  | 'codeMax';
 export type SeleccionTemaMapa = 'auto' | TemaMapa;
 
 export interface CategoriaTema {
@@ -26,17 +34,23 @@ export const ETIQUETA_TEMA_MAPA: Record<SeleccionTemaMapa, string> = {
   prioridad: 'Prioridad',
   wtc: 'WTC',
   use: 'USE',
+  engineType: 'ENGINE TYPE',
+  codeMin: 'CODE mínimo',
+  codeMax: 'CODE máximo',
 };
+
+// Color de los valores sin datos (campos vacíos o desconocidos).
+export const COLOR_SIN_DATOS = '#94a3b8';
 
 const COLORES_SALIDA: Record<Salida, string> = {
   autonoma: '#22c55e',
   remolcada: '#f59e0b',
   ambas: 'linear-gradient(90deg, #22c55e 50%, #f59e0b 50%)',
-  desconocida: '#94a3b8',
+  desconocida: COLOR_SIN_DATOS,
 };
 
 const COLORES_SCHENGEN: Record<RestriccionSchengen, string> = {
-  cualquiera: '#94a3b8',
+  cualquiera: '#2dd4bf',
   schengen: '#38bdf8',
   'non-schengen': '#c084fc',
 };
@@ -59,13 +73,13 @@ const ETIQUETA_PRIORIDAD_TEMA: Record<string, string> = {
 };
 
 const COLORES_PRIORIDAD: Record<string, string> = {
-  '-3': '#b91c1c',
-  '-2': '#dc2626',
+  '-3': '#991b1b',
+  '-2': '#ef4444',
   '-1': '#f97316',
-  '0': '#64748b',
+  '0': '#eab308',
   '1': '#38bdf8',
   '2': '#22c55e',
-  '3': '#16a34a',
+  '3': '#15803d',
 };
 
 const PALETA_DINAMICA = [
@@ -76,19 +90,23 @@ const PALETA_DINAMICA = [
   '#f87171',
   '#2dd4bf',
   '#facc15',
-  '#fb923c',
-  '#60a5fa',
+  '#f472b6',
   '#a3e635',
+  '#818cf8',
 ];
 
 // El tema automático sigue el primer filtro activo que tenga sentido temático:
-// Schengen, prioridad, WTC o USE. Sin filtros activos se colorea por salida.
+// Schengen, prioridad, WTC, USE, ENGINE TYPE, CODE mínimo o CODE máximo. Sin
+// filtros activos se colorea por salida.
 export function resolverTemaMapa(filtros: Filtros, seleccion: SeleccionTemaMapa): TemaMapa {
   if (seleccion !== 'auto') return seleccion;
   if (filtros.schengen !== '') return 'schengen';
   if (filtros.prioridad !== '') return 'prioridad';
   if (filtros.wtc !== '') return 'wtc';
   if (filtros.use !== '') return 'use';
+  if (filtros.engineType !== '') return 'engineType';
+  if (filtros.codeMin !== '') return 'codeMin';
+  if (filtros.codeMax !== '') return 'codeMax';
   return 'salida';
 }
 
@@ -104,6 +122,12 @@ export function valorTema(stand: Stand, tema: TemaMapa): string {
       return stand.wtc.trim().toUpperCase();
     case 'use':
       return stand.use.trim().toUpperCase();
+    case 'engineType':
+      return stand.engineType.trim().toUpperCase();
+    case 'codeMin':
+      return stand.codeMin.trim().toUpperCase();
+    case 'codeMax':
+      return stand.codeMax.trim().toUpperCase();
   }
 }
 
@@ -115,9 +139,10 @@ function ordenarValores(valores: readonly string[]): string[] {
   });
 }
 
-// Categorías de un tema con sus colores. En WTC y USE, los valores posibles se
-// calculan con todos los stands del aeropuerto para que el color de cada valor
-// no cambie al filtrar.
+// Categorías de un tema con sus colores. En los temas dinámicos (WTC, USE,
+// ENGINE TYPE, CODE mínimo y CODE máximo) los valores posibles se calculan con
+// todos los stands del aeropuerto para que el color de cada valor no cambie al
+// filtrar.
 export function categoriasTema(tema: TemaMapa, todos: readonly Stand[]): CategoriaTema[] {
   if (tema === 'salida') {
     return (['autonoma', 'remolcada', 'ambas', 'desconocida'] as Salida[]).map((salida) => ({
@@ -141,17 +166,23 @@ export function categoriasTema(tema: TemaMapa, todos: readonly Stand[]): Categor
     }));
   }
   const valores = ordenarValores([...new Set(todos.map((stand) => valorTema(stand, tema)))]);
-  return valores.map((valor, indice) => ({
-    valor,
-    etiqueta: valor === '' ? 'Todas' : valor,
-    color: PALETA_DINAMICA[indice % PALETA_DINAMICA.length] ?? '#94a3b8',
-  }));
+  // El valor vacío no tiene datos: gris. Los demás reciben colores distintos.
+  const etiquetaVacio = tema === 'codeMin' || tema === 'codeMax' ? 'Sin datos' : 'Todas';
+  let indiceColor = 0;
+  return valores.map((valor) => {
+    if (valor === '') {
+      return { valor, etiqueta: etiquetaVacio, color: COLOR_SIN_DATOS };
+    }
+    const color = PALETA_DINAMICA[indiceColor % PALETA_DINAMICA.length] ?? COLOR_SIN_DATOS;
+    indiceColor += 1;
+    return { valor, etiqueta: valor, color };
+  });
 }
 
 export function colorTema(stand: Stand, tema: TemaMapa, todos: readonly Stand[]): string {
   const valor = valorTema(stand, tema);
   const categoria = categoriasTema(tema, todos).find((candidata) => candidata.valor === valor);
-  return categoria?.color ?? '#64748b';
+  return categoria?.color ?? COLOR_SIN_DATOS;
 }
 
 // Leyenda del tema: muestra solo las categorías presentes en los stands visibles.
@@ -162,13 +193,5 @@ export function crearLeyendaTema(
 ): LeyendaTema {
   const presentes = new Set(visibles.map((stand) => valorTema(stand, tema)));
   const categorias = categoriasTema(tema, todos).filter((categoria) => presentes.has(categoria.valor));
-  const titulo =
-    tema === 'wtc' || tema === 'use'
-      ? tema.toUpperCase()
-      : tema === 'prioridad'
-        ? 'Prioridad'
-        : tema === 'schengen'
-          ? 'Schengen'
-          : 'Salida';
-  return { tema, titulo, categorias };
+  return { tema, titulo: ETIQUETA_TEMA_MAPA[tema], categorias };
 }

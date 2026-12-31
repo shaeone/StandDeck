@@ -27,7 +27,12 @@ import {
   TOLERANCIA_HEADING_POR_DEFECTO,
   USOS,
 } from '../shared/defaults';
-import type { AircraftDatabase } from '../shared/aircraft-db';
+import {
+  recalcularCodigoMaximoAlCambiarMaxAcft,
+  recalcularDerivadosAlCambiarMaxAcft,
+  type AircraftDatabase,
+} from '../shared/aircraft-db';
+import { textoPuntosCirculoGRPlugin } from '../shared/circulo';
 import { validarStand } from '../shared/edicion';
 import { partirListaDesignadores } from '../shared/designadores';
 import {
@@ -49,6 +54,8 @@ import {
 
 export interface OpcionesEditor {
   icao: string;
+  // true al abrir el editor para dar de alta un stand nuevo.
+  esNuevo?: boolean;
   otrosDesignadores: readonly string[];
   alGuardar: (stand: Stand) => Promise<void>;
   // Se llama al deshacer un cambio del formulario, para anotarlo en el registro.
@@ -72,6 +79,19 @@ const ETIQUETA_ORIGEN: Record<Stand['origen'], string> = {
 function htmlCampo(etiqueta: string, control: string, pista = '', ancho = false): string {
   const pistaHtml = pista === '' ? '' : `<span class="editor-pista">${escaparHtml(pista)}</span>`;
   return `<label class="editor-campo${ancho ? ' editor-campo--ancho' : ''}"><span>${escaparHtml(etiqueta)}</span>${control}${pistaHtml}</label>`;
+}
+
+// Radio con botón al lado para copiar el círculo de 24 puntos (centro y radio).
+function htmlCampoRadio(): string {
+  return `<div class="editor-campo editor-campo--radio">
+    <label for="ed-radio">Radio (m)</label>
+    <div class="editor-radio-fila">
+      ${inputNumero('ed-radio', ' min="0"')}
+      <button type="button" id="ed-radio-circulo" class="boton boton--secundario boton--compacto" title="Genera 24 puntos del círculo con centro en esta posición y este radio, y los copia al portapapeles en formato COORD">Copiar círculo</button>
+    </div>
+    <span id="ed-radio-circulo-estado" class="editor-pista editor-radio-estado" role="status" hidden></span>
+    <span class="editor-pista">Área circular del stand; se calcula del MAX ACFT</span>
+  </div>`;
 }
 
 function inputTexto(id: string, extra = ''): string {
@@ -170,9 +190,9 @@ function plantillaEditor(): string {
       ${htmlCampo('Rampa', inputTexto('ed-rampa'))}
       ${htmlCampoBuscador('Máx. aeronave', 'ed-maxacft', 'Escribe un ICAO o nombre (buscador) o metros tal cual los da el AIP (p. ej. 30 m)')}
       ${htmlCampo('Salida', `<select id="ed-salida">${opcionesSalida}</select>`)}
-      ${htmlCampo('Radio (m)', inputNumero('ed-radio', ' min="0"'), 'Área circular del stand')}
-      ${htmlCampo('Latitud', inputTexto('ed-lat'), 'Grados decimales')}
-      ${htmlCampo('Longitud', inputTexto('ed-lon'), 'Grados decimales')}
+      ${htmlCampoRadio()}
+      ${htmlCampo('Latitud', inputTexto('ed-lat'), 'Grados decimales · vacío = sin coordenadas')}
+      ${htmlCampo('Longitud', inputTexto('ed-lon'), 'Grados decimales · vacío = sin coordenadas')}
       ${htmlCampo('Incompatibilidades', inputTexto('ed-incompat'), 'Stands incompatibles, separados por comas o guiones (BLOCKS sin umbral); 50-52 = stands 50 y 52', true)}
     </div>
     <p id="ed-coord-ayuda" class="editor-coord-ayuda"></p>
@@ -254,6 +274,7 @@ export class EditorStand {
   private readonly dialogo: HTMLDialogElement;
   private readonly formulario: HTMLFormElement;
   private readonly contenido: HTMLElement;
+  private readonly titulo: HTMLElement;
   private readonly subtitulo: HTMLElement;
   private readonly errores: HTMLElement;
   private readonly botonDeshacer: HTMLButtonElement;
@@ -267,11 +288,14 @@ export class EditorStand {
   private ultimoSnapshot: string | null = null;
   private coalescencia: { clave: string; momento: number } | null = null;
   private buscadorMaxAcft: BuscadorAeronaves | null = null;
+  private db: AircraftDatabase | null = null;
+  private codeMaxEditadoAMano = false;
 
   constructor(dialogo: HTMLDialogElement) {
     this.dialogo = dialogo;
     this.formulario = this.el<HTMLFormElement>('#form-editar');
     this.contenido = this.el<HTMLElement>('#editar-contenido');
+    this.titulo = this.el<HTMLElement>('#editar-titulo');
     this.subtitulo = this.el<HTMLElement>('#editar-subtitulo');
     this.errores = this.el<HTMLElement>('#editar-errores');
     this.botonDeshacer = this.el<HTMLButtonElement>('#editar-deshacer');
@@ -302,11 +326,16 @@ export class EditorStand {
       this.ultimoSnapshot = null;
       this.coalescencia = null;
       this.buscadorMaxAcft = null;
+      this.db = null;
       this.actualizarBotonDeshacer();
     });
-    // Quitar filas de BLOCKS/LIMITS (delegación: las filas se regeneran).
+    // Copiar el círculo de radio y quitar filas de BLOCKS/LIMITS (delegación: las filas se regeneran).
     this.contenido.addEventListener('click', (evento) => {
       const objetivo = evento.target instanceof Element ? evento.target : null;
+      if (objetivo?.closest('#ed-radio-circulo') != null) {
+        void this.copiarCirculoRadio();
+        return;
+      }
       if (objetivo?.closest('.ed-quitar') != null) {
         this.apilarEstadoActual();
         objetivo.closest('.editor-fila')?.remove();
@@ -333,11 +362,18 @@ export class EditorStand {
       if (objetivo instanceof HTMLElement && (objetivo.id === 'ed-lat' || objetivo.id === 'ed-lon')) {
         this.actualizarAyudaCoordenada();
       }
+      if (objetivo instanceof HTMLElement && objetivo.id === 'ed-maxacft') {
+        this.aplicarCodigoMaximoDerivado();
+      }
       this.registrarCambioFormulario(this.claveEdicion(objetivo));
       this.actualizarPanelOriginales();
     });
     this.contenido.addEventListener('change', (evento) => {
-      this.registrarCambioFormulario(this.claveEdicion(evento.target));
+      const objetivo = evento.target;
+      if (objetivo instanceof HTMLInputElement && objetivo.name === 'ed-code-max') {
+        this.codeMaxEditadoAMano = true;
+      }
+      this.registrarCambioFormulario(this.claveEdicion(objetivo));
       this.actualizarPanelOriginales();
     });
   }
@@ -345,8 +381,13 @@ export class EditorStand {
   abrir(stand: Stand, opciones: OpcionesEditor): void {
     this.original = stand;
     this.opciones = opciones;
-    this.subtitulo.textContent =
-      `${stand.icao} · stand ${stand.designador} · origen: ${ETIQUETA_ORIGEN[stand.origen]}`;
+    this.codeMaxEditadoAMano = false;
+    const esNuevo = opciones.esNuevo === true;
+    this.titulo.textContent = esNuevo ? 'Añadir stand' : 'Editar stand';
+    this.botonGuardar.textContent = esNuevo ? 'Añadir stand' : 'Guardar cambios';
+    this.subtitulo.textContent = esNuevo
+      ? `${stand.icao} · stand nuevo · la posición es opcional`
+      : `${stand.icao} · stand ${stand.designador} · origen: ${ETIQUETA_ORIGEN[stand.origen]}`;
     this.contenido.innerHTML = plantillaEditor();
     this.rellenar(stand);
     this.ultimoValido = stand;
@@ -389,7 +430,25 @@ export class EditorStand {
     } catch {
       db = null;
     }
-    if (this.buscadorMaxAcft === buscador) buscador.actualizarDb(db);
+    if (this.buscadorMaxAcft === buscador) {
+      this.db = db;
+      buscador.actualizarDb(db);
+      if (this.original !== null) this.aplicarCodigoMaximoDerivado();
+    }
+  }
+
+  // Muestra en el formulario el CODE máximo deducido del nuevo MAX ACFT según la
+  // envergadura, sin esperar a Guardar. Respeta un CODE elegido a mano.
+  private aplicarCodigoMaximoDerivado(): void {
+    const original = this.original;
+    if (original === null || this.codeMaxEditadoAMano) return;
+    const borrador = this.leerFormulario(this.db, { derivados: false, validar: false }).stand;
+    if (borrador === null) return;
+    const conCodigoOriginal = { ...borrador, codeMax: original.codeMax };
+    const derivado = recalcularCodigoMaximoAlCambiarMaxAcft(original, conCodigoOriginal, this.db);
+    if (this.valorRadio('ed-code-max') !== derivado.codeMax) {
+      this.marcarRadios('ed-code-max', derivado.codeMax);
+    }
   }
 
   private el<T extends HTMLElement>(selector: string): T {
@@ -506,6 +565,7 @@ export class EditorStand {
     }
     this.el('#ed-bloqueos').innerHTML = snapshot.bloqueos;
     this.el('#ed-limites').innerHTML = snapshot.limites;
+    this.codeMaxEditadoAMano = false;
     this.buscadorMaxAcft?.cerrar();
   }
 
@@ -598,6 +658,9 @@ export class EditorStand {
       this.originales.innerHTML = '';
       return;
     }
+    const abierto =
+      this.originales.querySelector<HTMLDetailsElement>('details.editor-originales__detalle')?.open ===
+      true;
     const diferencias = diferenciasOriginales(base);
     const bloque = (fuente: FuenteOriginal, titulo: string): string => {
       const lista = diferencias.filter((diferencia) => diferencia.fuente === fuente);
@@ -621,20 +684,24 @@ export class EditorStand {
       diferencias.length === 0
         ? 'Sin cambios propios respecto al original'
         : `${diferencias.length} campo${diferencias.length === 1 ? '' : 's'} distinto${diferencias.length === 1 ? '' : 's'} del original`;
-    this.originales.innerHTML = `<div class="editor-originales__cabecera"><span>Cambios respecto al original</span><span class="editor-original__cuenta">${resumen}</span></div>${
-      tieneAip ? bloque('aip', 'AIP') : ''
-    }${tieneGrplugin ? bloque('grplugin', 'GRPlugin') : ''}`;
+    this.originales.innerHTML = `<details class="editor-originales__detalle"${abierto ? ' open' : ''}>
+      <summary class="editor-originales__resumen">
+        <span class="editor-originales__cabecera"><span>Cambios respecto al original</span><span class="editor-original__cuenta">${resumen}</span></span>
+      </summary>
+      ${tieneAip ? bloque('aip', 'AIP') : ''}${tieneGrplugin ? bloque('grplugin', 'GRPlugin') : ''}
+    </details>`;
   }
 
   private rellenar(stand: Stand): void {
     this.buscadorMaxAcft?.cerrar();
+    this.codeMaxEditadoAMano = false;
     this.campo('ed-designador').value = stand.designador;
     this.campo('ed-rampa').value = stand.rampa;
     this.campo('ed-maxacft').value = stand.maxAcft;
     this.select('ed-salida').value = stand.salida;
     this.campo('ed-radio').value = String(stand.radio);
-    this.campo('ed-lat').value = String(stand.lat);
-    this.campo('ed-lon').value = String(stand.lon);
+    this.campo('ed-lat').value = Number.isFinite(stand.lat) ? String(stand.lat) : '';
+    this.campo('ed-lon').value = Number.isFinite(stand.lon) ? String(stand.lon) : '';
     this.campo('ed-incompat').value = stand.incompatibilidades.join(', ');
 
     this.marcarLetras('ed-use', stand.use);
@@ -691,12 +758,20 @@ export class EditorStand {
 
   private actualizarAyudaCoordenada(): void {
     const ayuda = this.el('#ed-coord-ayuda');
-    const lat = Number(this.campo('ed-lat').value.trim().replace(',', '.'));
-    const lon = Number(this.campo('ed-lon').value.trim().replace(',', '.'));
-    if (this.campo('ed-lat').value.trim() === '' || this.campo('ed-lon').value.trim() === '') {
-      ayuda.textContent = 'Latitud y longitud en grados decimales (p. ej. 40.4939 y -3.5639).';
+    const latTexto = this.campo('ed-lat').value.trim();
+    const lonTexto = this.campo('ed-lon').value.trim();
+    if (latTexto === '' && lonTexto === '') {
+      ayuda.textContent =
+        'Sin latitud ni longitud: el stand se guardará sin coordenadas y saldrá un aviso.';
       return;
     }
+    if (latTexto === '' || lonTexto === '') {
+      ayuda.textContent =
+        'Indica latitud y longitud, o deja las dos vacías para guardar el stand sin coordenadas.';
+      return;
+    }
+    const lat = Number(latTexto.replace(',', '.'));
+    const lon = Number(lonTexto.replace(',', '.'));
     try {
       const grplugin = formatearCoordenadaGRPlugin(lat, lon);
       ayuda.textContent = `GRPlugin: ${grplugin.lat} ${grplugin.lon} · AIP: ${formatearCoordenadaDMS(lat, lon)}`;
@@ -726,7 +801,10 @@ export class EditorStand {
   }
 
   // Lee el formulario y construye el stand editado; devuelve errores si algo no es válido.
-  private leerFormulario(): { stand: Stand | null; errores: string[] } {
+  private leerFormulario(
+    db: AircraftDatabase | null = this.db,
+    opcionesLectura: { derivados?: boolean; validar?: boolean } = {},
+  ): { stand: Stand | null; errores: string[] } {
     const original = this.original;
     const opciones = this.opciones;
     if (original === null || opciones === null) return { stand: null, errores: ['No hay ningún stand abierto.'] };
@@ -736,8 +814,21 @@ export class EditorStand {
     const designador = this.campo('ed-designador').value.trim();
     const salida = this.select('ed-salida').value as Salida;
     const schengen = this.select('ed-schengen').value as CamposGrPlugin['schengen'];
-    const lat = this.numeroObligatorio('ed-lat', 'Latitud', errores);
-    const lon = this.numeroObligatorio('ed-lon', 'Longitud', errores);
+    // Latitud y longitud son opcionales: vacías las dos = stand sin coordenadas.
+    const latTexto = this.campo('ed-lat').value.trim().replace(',', '.');
+    const lonTexto = this.campo('ed-lon').value.trim().replace(',', '.');
+    let lat = Number.NaN;
+    let lon = Number.NaN;
+    if (latTexto !== '' && lonTexto !== '') {
+      lat = Number(latTexto);
+      lon = Number(lonTexto);
+      if (!Number.isFinite(lat)) errores.push(`Latitud: "${latTexto}" no es un número válido.`);
+      if (!Number.isFinite(lon)) errores.push(`Longitud: "${lonTexto}" no es un número válido.`);
+    } else if (latTexto !== '' || lonTexto !== '') {
+      errores.push(
+        'Indica latitud y longitud, o deja las dos vacías para guardar el stand sin coordenadas.',
+      );
+    }
     const radio = this.numeroObligatorio('ed-radio', 'Radio', errores);
     const prioridadTexto = this.valorRadio('ed-priority');
     let prioridad = 0;
@@ -885,20 +976,71 @@ export class EditorStand {
       limits,
       origen: original.origen,
     };
+    if (original.activo !== undefined) stand.activo = original.activo;
     if (original.aipOriginal !== undefined) stand.aipOriginal = original.aipOriginal;
     if (original.grpluginOriginal !== undefined) stand.grpluginOriginal = original.grpluginOriginal;
 
     if (errores.length > 0) return { stand: null, errores };
 
-    const deValidacion = validarStand(stand, opciones.otrosDesignadores);
+    // Si cambia MAX ACFT, se recalculan CODE máximo y radio antes de validar.
+    const conDerivados =
+      opcionesLectura.derivados === false
+        ? stand
+        : recalcularDerivadosAlCambiarMaxAcft(original, stand, db);
+    if (opcionesLectura.validar === false) return { stand: conDerivados, errores: [] };
+    const deValidacion = validarStand(conDerivados, opciones.otrosDesignadores);
     if (deValidacion.length > 0) return { stand: null, errores: deValidacion };
-    return { stand, errores: [] };
+    return { stand: conDerivados, errores: [] };
+  }
+
+  // Genera 24 puntos del círculo con centro en la latitud/longitud actuales y el
+  // radio actual, y los copia al portapapeles en formato COORD de GRPlugin.
+  private async copiarCirculoRadio(): Promise<void> {
+    const estado = this.el<HTMLElement>('#ed-radio-circulo-estado');
+    const errores: string[] = [];
+    const lat = this.numeroObligatorio('ed-lat', 'Latitud', errores);
+    const lon = this.numeroObligatorio('ed-lon', 'Longitud', errores);
+    const radio = this.numeroObligatorio('ed-radio', 'Radio', errores);
+    if (errores.length === 0) {
+      if (lat < -90 || lat > 90) errores.push('Latitud: debe estar entre -90 y 90.');
+      if (lon < -180 || lon > 180) errores.push('Longitud: debe estar entre -180 y 180.');
+      if (radio <= 0) errores.push('Radio: debe ser mayor que 0 metros para generar el círculo.');
+    }
+    if (errores.length > 0) {
+      this.mostrarErrores(errores);
+      estado.hidden = false;
+      estado.textContent = errores[0] ?? 'Revisa la posición y el radio.';
+      return;
+    }
+    try {
+      const texto = textoPuntosCirculoGRPlugin({ lat, lon }, radio);
+      await window.standdeck.copiarAlPortapapeles(texto);
+      estado.hidden = false;
+      estado.textContent = `24 puntos copiados (radio ${radio} m, centro ${lat}, ${lon}).`;
+      this.opciones?.alRegistrar?.(
+        `Editor de ${this.original?.designador ?? 'stand'}: 24 puntos del círculo de radio ${radio} m copiados al portapapeles.`,
+      );
+    } catch (error) {
+      const mensaje = mensajeDeError(error);
+      estado.hidden = false;
+      estado.textContent = `No se pudo copiar el círculo: ${mensaje}`;
+      this.mostrarErrores([`No se pudo copiar el círculo: ${mensaje}`]);
+    }
   }
 
   private async confirmar(): Promise<void> {
     const opciones = this.opciones;
     if (opciones === null) return;
-    const { stand, errores } = this.leerFormulario();
+    let db = this.db;
+    if (db === null) {
+      try {
+        db = await window.standdeck.aircraftDb.get();
+      } catch {
+        db = null;
+      }
+      this.db = db;
+    }
+    const { stand, errores } = this.leerFormulario(db);
     if (stand === null) {
       this.mostrarErrores(errores);
       return;

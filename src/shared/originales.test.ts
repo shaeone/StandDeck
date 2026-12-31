@@ -63,7 +63,8 @@ test('detecta los cambios propios frente a los originales AIP y GRPlugin', () =>
   assert.ok(claves.includes('aip:lat'));
   // En stands mixtos, la posición se compara solo con el AIP.
   assert.ok(!claves.includes('grplugin:lat'));
-  assert.ok(claves.includes('grplugin:radio'));
+  // El radio no viene de GRPlugin: no se compara ni se restaura desde ahí.
+  assert.ok(!claves.includes('grplugin:radio'));
   assert.ok(claves.includes('grplugin:callsign'));
   assert.ok(claves.includes('grplugin:priority'));
   const rampa = diferencias.find((d) => d.fuente === 'aip' && d.campo === 'rampa');
@@ -94,7 +95,8 @@ test('restaura un solo campo o todos los de una fuente', () => {
   assert.deepEqual(aip.callsign, ['IBE']);
 
   const grplugin = restaurarCamposOriginales(stand, 'grplugin');
-  assert.equal(grplugin.radio, 32);
+  // El radio editado a mano no se restaura desde el GRPlugin.
+  assert.equal(grplugin.radio, 45);
   assert.deepEqual(grplugin.callsign, []);
   assert.equal(grplugin.priority, 0);
   assert.equal(grplugin.rampa, 'R2');
