@@ -98,6 +98,13 @@ export class PopupActualizacionAircraftDb {
       await window.standdeck.aircraftDb.update();
       this.dialogo.close();
       this.notificar('Base de datos de aeronaves actualizada', 'exito');
+      const revisiones = await window.standdeck.aircraftDb.revisiones().catch(() => []);
+      if (revisiones.length > 0) {
+        this.notificar(
+          `Hay ${revisiones.length} aeronave${revisiones.length === 1 ? '' : 's'} con datos nuevos de la FAA para revisar en «Consultar base…»`,
+          'aviso',
+        );
+      }
     } catch (error) {
       this.establecerOcupado(false);
       this.botonActualizar.textContent = 'Reintentar';

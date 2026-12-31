@@ -22,11 +22,15 @@ import type {
 } from '../shared/types';
 import type { CapaOsmId, LimitesOsm, RespuestaCapasOsm } from '../shared/capas-osm';
 import type {
+  AircraftCharacteristics,
   AircraftDatabase,
   AircraftDbApi,
   AvisoActualizacionAircraftDb,
+  DatosEdicionAeronave,
   EstadoBaseAeronaves,
   ResultadoComprobacionVersion,
+  ResultadoExportacionAeronaves,
+  RevisionAeronave,
   VersionInfo,
 } from '../shared/aircraft-db';
 
@@ -36,6 +40,16 @@ const aircraftDb: AircraftDbApi = {
   checkUpdate: () =>
     ipcRenderer.invoke('aircraft-db:check-update') as Promise<ResultadoComprobacionVersion>,
   update: () => ipcRenderer.invoke('aircraft-db:update') as Promise<AircraftDatabase>,
+  editar: (datos: DatosEdicionAeronave) =>
+    ipcRenderer.invoke('aircraft-db:editar', datos) as Promise<AircraftCharacteristics>,
+  eliminar: (icaoCode: string) =>
+    ipcRenderer.invoke('aircraft-db:eliminar', icaoCode) as Promise<void>,
+  revisiones: () =>
+    ipcRenderer.invoke('aircraft-db:revisiones') as Promise<RevisionAeronave[]>,
+  revisar: (icaoCode: string, aplicar: boolean) =>
+    ipcRenderer.invoke('aircraft-db:revisar', icaoCode, aplicar) as Promise<AircraftDatabase>,
+  exportar: () =>
+    ipcRenderer.invoke('aircraft-db:exportar') as Promise<ResultadoExportacionAeronaves | null>,
   postpone: (version: VersionInfo) =>
     ipcRenderer.invoke('aircraft-db:postpone', version) as Promise<void>,
   onUpdateAvailable: (callback: (aviso: AvisoActualizacionAircraftDb) => void) => {
@@ -77,6 +91,8 @@ const api: ApiStandDeck = {
     ipcRenderer.invoke('historial:restaurar', icao, id) as Promise<ResultadoHistorialRestaurado>,
   deshacerUltimoCambio: (icao) =>
     ipcRenderer.invoke('historial:deshacer', icao) as Promise<ResultadoHistorialRestaurado>,
+  eliminarHistorial: (icao) =>
+    ipcRenderer.invoke('historial:eliminar', icao) as Promise<void>,
   exportarGrPlugin: (icao) =>
     ipcRenderer.invoke('grplugin:exportar', icao) as Promise<ResultadoExportacion | null>,
   listarAeropuertosExportables: () =>
@@ -101,6 +117,8 @@ const api: ApiStandDeck = {
   eliminarAeropuerto: (icao) =>
     ipcRenderer.invoke('aeropuerto:eliminar', icao) as Promise<Aeropuerto[]>,
   abrirCarpetaDatos: (icao) => ipcRenderer.invoke('datos:abrir-carpeta', icao) as Promise<void>,
+  copiarAlPortapapeles: (texto) =>
+    ipcRenderer.invoke('portapapeles:copiar', texto) as Promise<void>,
   aircraftDb,
 };
 

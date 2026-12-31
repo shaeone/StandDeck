@@ -1,31 +1,54 @@
-// Base de datos local de características de aeronaves de la FAA (Aircraft
-// Characteristics Database):
+// Base de datos local de características de aeronaves (FAA Aircraft
+// Characteristics Database + suplemento del programa):
 //   - descarga del libro Excel y parseo con SheetJS,
-//   - almacenamiento atómico en data/aircraft-db.json y aircraft-db.version.json,
+//   - archivo único data/aircraft-db.json (versión, aeronaves activas,
+//     eliminadas y revisiones pendientes de la FAA),
+//   - integración de la FAA: altas automáticas, revisión de códigos existentes
+//     con datos distintos y conservación de códigos eliminados o ausentes,
 //   - caché en memoria y comprobación de versión con timeout corto,
 //   - registro de eventos en logs/aircraft-db.log (JSONL).
+import { app, dialog, type BrowserWindow, type SaveDialogOptions } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as XLSX from 'xlsx';
 import {
+  aplicarRevisionAeronave,
+  camposDiferentesEntreAeronaves,
+  crearArchivoAeronavesInicial,
+  descartarRevisionAeronave,
   descubrirUrlDescargaFaa,
   esBaseDatosAircraft,
   fechaIsoDeCabeceraHttp,
   hayVersionMasReciente,
+  integrarFaaEnArchivo,
   mismaVersion,
+  normalizarAjustesAeronaves,
+  normalizarArchivoAeronaves,
   normalizarCabecera,
   normalizarVersionInfo,
   parsearFechaActualizacionFaa,
   parsearFilasAircraftDatabase,
+  validarDatosEdicionAeronave,
+  type AircraftCharacteristics,
   type AircraftDatabase,
+  type AjustesBaseAeronaves,
   type AvisoActualizacionAircraftDb,
+  type BaseAeronavesArchivo,
   type EstadoBaseAeronaves,
   type ResultadoComprobacionVersion,
+  type ResultadoExportacionAeronaves,
+  type ResultadoIntegracionFaa,
   type ResultadoParseoAircraft,
+  type RevisionAeronave,
   type VersionInfo,
 } from '../shared/aircraft-db';
-import { completarAeronavesConHelicopteros } from '../shared/helicopteros';
-import { escribirJsonAtomico, registrarEventoAircraftDb, rutaRaizDatos } from './persistencia';
+import { completarAeronavesConSuplemento } from '../shared/aeronaves-especiales';
+import {
+  cargarConfiguracion,
+  escribirJsonAtomico,
+  registrarEventoAircraftDb,
+  rutaRaizDatos,
+} from './persistencia';
 
 const URL_PAGINA_FAA = 'https://www.faa.gov/airports/engineering/aircraft_char_database';
 // La FAA sirve el libro Excel en esta URL sin extensión (enlace "Aircraft
@@ -38,7 +61,7 @@ const TIMEOUT_COMPROBACION_MS = 5000;
 const TIMEOUT_PAGINA_DESCARGA_MS = 15000;
 const TIMEOUT_DESCARGA_MS = 60000;
 
-let cacheDb: AircraftDatabase | null = null;
+let cacheArchivo: BaseAeronavesArchivo | null = null;
 let cacheCargada = false;
 let estadoActual: EstadoBaseAeronaves | null = null;
 
@@ -102,50 +125,44 @@ function rutaCarpetaDataGlobal(): string {
   return path.join(rutaRaizDatos(), 'data');
 }
 
+// Archivo único de la base de aeronaves del programa.
 export function rutaAircraftDbLocal(): string {
   return path.join(rutaCarpetaDataGlobal(), 'aircraft-db.json');
 }
 
-export function rutaVersionAircraftDbLocal(): string {
+// Archivos del formato anterior. Solo se leen para migrar a aircraft-db.json.
+function rutaLegacyVersion(): string {
   return path.join(rutaCarpetaDataGlobal(), 'aircraft-db.version.json');
 }
 
-function rutaVersionPospuesta(): string {
+function rutaLegacyVersionPospuesta(): string {
   return path.join(rutaCarpetaDataGlobal(), 'aircraft-db.postponed.json');
+}
+
+function rutaLegacyAjustes(): string {
+  return path.join(rutaCarpetaDataGlobal(), 'aircraft-db.local.json');
 }
 
 // --- lectura y escritura local ----------------------------------------------
 
-// Devuelve la base de datos local. La primera lectura se guarda en memoria.
-export function cargarAircraftDbLocal(): AircraftDatabase | null {
-  if (cacheCargada) return cacheDb;
-  cacheCargada = true;
-  const ruta = rutaAircraftDbLocal();
-  if (!fs.existsSync(ruta)) {
-    cacheDb = null;
-    return null;
-  }
+function cargarAjustesLegacy(): AjustesBaseAeronaves {
+  const ruta = rutaLegacyAjustes();
+  if (!fs.existsSync(ruta)) return { ediciones: {}, eliminados: [] };
   try {
-    const datos: unknown = JSON.parse(fs.readFileSync(ruta, 'utf8'));
-    if (!esBaseDatosAircraft(datos)) {
-      throw new Error('el fichero no contiene una base de datos de aeronaves válida');
-    }
-    // La base de la FAA no trae helicópteros: se añade el suplemento al cargar,
-    // también para las bases locales guardadas antes de existir el suplemento.
-    cacheDb = completarAeronavesConHelicopteros(datos);
-    return cacheDb;
+    const ajustes = normalizarAjustesAeronaves(JSON.parse(fs.readFileSync(ruta, 'utf8')) as unknown);
+    if (ajustes === null) throw new Error('el contenido no es una lista de cambios válida');
+    return ajustes;
   } catch (error) {
-    cacheDb = null;
     registrarEventoAircraftDb({
-      evento: 'error',
-      mensaje: `No se pudo leer aircraft-db.json: ${mensajeDeError(error)}`,
+      evento: 'warning',
+      mensaje: `No se pudo leer aircraft-db.local.json: ${mensajeDeError(error)}`,
     });
-    return null;
+    return { ediciones: {}, eliminados: [] };
   }
 }
 
-export function cargarVersionLocal(): VersionInfo | null {
-  const ruta = rutaVersionAircraftDbLocal();
+function cargarVersionLegacy(): VersionInfo | null {
+  const ruta = rutaLegacyVersion();
   if (!fs.existsSync(ruta)) return null;
   try {
     const version = normalizarVersionInfo(JSON.parse(fs.readFileSync(ruta, 'utf8')) as unknown);
@@ -160,15 +177,8 @@ export function cargarVersionLocal(): VersionInfo | null {
   }
 }
 
-export function guardarAircraftDbLocal(db: AircraftDatabase, version: VersionInfo): void {
-  escribirJsonAtomico(rutaAircraftDbLocal(), db);
-  escribirJsonAtomico(rutaVersionAircraftDbLocal(), version);
-  cacheDb = db;
-  cacheCargada = true;
-}
-
-function cargarVersionPospuesta(): VersionInfo | null {
-  const ruta = rutaVersionPospuesta();
+function cargarVersionPospuestaLegacy(): VersionInfo | null {
+  const ruta = rutaLegacyVersionPospuesta();
   if (!fs.existsSync(ruta)) return null;
   try {
     return normalizarVersionInfo(JSON.parse(fs.readFileSync(ruta, 'utf8')) as unknown);
@@ -177,24 +187,131 @@ function cargarVersionPospuesta(): VersionInfo | null {
   }
 }
 
+function eliminarArchivosLegacy(): void {
+  for (const ruta of [rutaLegacyAjustes(), rutaLegacyVersion(), rutaLegacyVersionPospuesta()]) {
+    try {
+      fs.rmSync(ruta, { force: true });
+    } catch {
+      // Limpieza de mejor esfuerzo.
+    }
+  }
+}
+
+// Añade al archivo los códigos del suplemento del programa que faltan. No toca
+// los códigos activos ni los eliminados por el usuario.
+function sembrarSuplementoEnArchivo(archivo: BaseAeronavesArchivo): {
+  archivo: BaseAeronavesArchivo;
+  cambiado: boolean;
+} {
+  const existentes: AircraftDatabase = { ...archivo.aeronaves };
+  for (const [codigo, datos] of Object.entries(archivo.eliminadas)) {
+    if (existentes[codigo] === undefined) existentes[codigo] = datos;
+  }
+  const completa = completarAeronavesConSuplemento(existentes);
+  if (completa === null) return { archivo, cambiado: false };
+  const aeronaves: AircraftDatabase = { ...archivo.aeronaves };
+  let cambiado = false;
+  for (const [codigo, datos] of Object.entries(completa)) {
+    if (existentes[codigo] === undefined) {
+      aeronaves[codigo] = datos;
+      cambiado = true;
+    }
+  }
+  return cambiado ? { archivo: { ...archivo, aeronaves }, cambiado: true } : { archivo, cambiado: false };
+}
+
+// Devuelve el archivo único de la base de aeronaves. La primera lectura se
+// guarda en memoria. Si encuentra el formato anterior (base indexada por ICAO
+// más archivos de versión, posposición y cambios locales), lo migra a un solo
+// archivo y elimina los archivos antiguos.
+export function cargarArchivoAeronavesLocal(): BaseAeronavesArchivo | null {
+  if (cacheCargada) return cacheArchivo;
+  cacheCargada = true;
+  const ruta = rutaAircraftDbLocal();
+  if (!fs.existsSync(ruta)) {
+    cacheArchivo = null;
+    return null;
+  }
+  try {
+    const datos: unknown = JSON.parse(fs.readFileSync(ruta, 'utf8'));
+    let archivo: BaseAeronavesArchivo | null = normalizarArchivoAeronaves(datos);
+    let migrado = false;
+    if (archivo === null) {
+      if (!esBaseDatosAircraft(datos)) {
+        throw new Error('el fichero no contiene una base de datos de aeronaves válida');
+      }
+      // Formato anterior: base FAA (con o sin suplemento) + cambios locales.
+      // La base de la FAA no trae helicópteros ni aviones anfibios de extinción:
+      // se añade el suplemento antes de guardar el archivo único.
+      const completada = completarAeronavesConSuplemento(datos) ?? datos;
+      archivo = crearArchivoAeronavesInicial(
+        completada,
+        cargarAjustesLegacy(),
+        cargarVersionLegacy(),
+        cargarVersionPospuestaLegacy(),
+      );
+      migrado = true;
+    }
+    const sembrado = sembrarSuplementoEnArchivo(archivo);
+    archivo = sembrado.archivo;
+    if (migrado || sembrado.cambiado) {
+      try {
+        escribirJsonAtomico(ruta, archivo);
+        if (migrado) eliminarArchivosLegacy();
+      } catch (error) {
+        registrarEventoAircraftDb({
+          evento: 'warning',
+          mensaje: `No se pudo guardar aircraft-db.json: ${mensajeDeError(error)}`,
+        });
+      }
+    }
+    cacheArchivo = archivo;
+    if (migrado) {
+      registrarEventoAircraftDb({
+        evento: 'migracion',
+        ok: true,
+        registros: Object.keys(archivo.aeronaves).length,
+        eliminadas: Object.keys(archivo.eliminadas).length,
+      });
+    }
+    return cacheArchivo;
+  } catch (error) {
+    cacheArchivo = null;
+    registrarEventoAircraftDb({
+      evento: 'error',
+      mensaje: `No se pudo leer aircraft-db.json: ${mensajeDeError(error)}`,
+    });
+    return null;
+  }
+}
+
+function guardarArchivoAeronavesLocal(archivo: BaseAeronavesArchivo): void {
+  escribirJsonAtomico(rutaAircraftDbLocal(), archivo);
+  cacheArchivo = archivo;
+  cacheCargada = true;
+}
+
+// Devuelve las aeronaves activas de la base del programa.
+export function cargarAircraftDbLocal(): AircraftDatabase | null {
+  return cargarArchivoAeronavesLocal()?.aeronaves ?? null;
+}
+
+export function cargarVersionLocal(): VersionInfo | null {
+  return cargarArchivoAeronavesLocal()?.version ?? null;
+}
+
 // Guarda la versión que el usuario no quiere que se le vuelva a avisar.
 export function posponerVersionFAA(version: VersionInfo): void {
   const normalizada = normalizarVersionInfo(version);
   if (normalizada === null) throw new Error('Versión de la base de datos no válida');
-  escribirJsonAtomico(rutaVersionPospuesta(), normalizada);
+  const archivo = cargarArchivoAeronavesLocal();
+  if (archivo === null) throw new Error('No hay base de aeronaves local');
+  guardarArchivoAeronavesLocal({ ...archivo, pospuesta: normalizada });
   registrarEventoAircraftDb({
     evento: 'posposicion',
     version: normalizada.fechaActualizacion,
     urlDescarga: normalizada.urlDescarga,
   });
-}
-
-function borrarVersionPospuesta(): void {
-  try {
-    fs.rmSync(rutaVersionPospuesta(), { force: true });
-  } catch {
-    // Limpieza de mejor esfuerzo.
-  }
 }
 
 // --- parseo del libro Excel -------------------------------------------------
@@ -287,10 +404,9 @@ export async function descargarYParsearFAA(): Promise<{
       for (const aviso of resultado.avisos) {
         registrarEventoAircraftDb({ evento: 'warning', mensaje: aviso });
       }
-      // Se fusionan los helicópteros para que cada actualización de la FAA los
-      // conserve en la base guardada.
-      const db = completarAeronavesConHelicopteros(resultado.db) ?? resultado.db;
-      return { db, version };
+      // Se devuelve solo la base de la FAA. El suplemento ya vive en el archivo
+      // único del programa y se conserva al integrar la descarga.
+      return { db: resultado.db, version };
     } catch (error) {
       errores.push(`${url}: ${mensajeDeError(error)}`);
     }
@@ -358,7 +474,7 @@ export async function comprobarVersionFAA(): Promise<ResultadoComprobacionVersio
     });
 
     const versionLocal = cargarVersionLocal();
-    const pospuesta = cargarVersionPospuesta();
+    const pospuesta = cargarArchivoAeronavesLocal()?.pospuesta ?? null;
     let hayActualizacion = hayVersionMasReciente(versionRemota, versionLocal);
     const omitidaPorPosposicion =
       hayActualizacion && pospuesta !== null && mismaVersion(versionRemota, pospuesta);
@@ -392,19 +508,42 @@ export function establecerEstadoAircraftDb(estado: EstadoBaseAeronaves): void {
   estadoActual = estado;
 }
 
-// Fuerza la actualización: descarga, parsea, guarda y devuelve la nueva base.
+// Fuerza la actualización: descarga la FAA, la integra en el archivo único y
+// devuelve las aeronaves activas. Los códigos nuevos se añaden; los existentes
+// con datos distintos quedan pendientes de revisar; los eliminados y los que
+// ya no están en la FAA se conservan.
 export async function actualizarAircraftDb(): Promise<AircraftDatabase> {
   try {
-    const { db, version } = await descargarYParsearFAA();
-    guardarAircraftDbLocal(db, version);
-    borrarVersionPospuesta();
+    const { db: dbFaa, version } = await descargarYParsearFAA();
+    const archivoActual = cargarArchivoAeronavesLocal();
+    let integracion: ResultadoIntegracionFaa | null = null;
+    let archivo: BaseAeronavesArchivo;
+    if (archivoActual === null) {
+      archivo = crearArchivoAeronavesInicial(
+        completarAeronavesConSuplemento(dbFaa) ?? dbFaa,
+        { ediciones: {}, eliminados: [] },
+        version,
+        null,
+      );
+    } else {
+      integracion = integrarFaaEnArchivo(archivoActual, dbFaa, version);
+      archivo = integracion.archivo;
+    }
+    guardarArchivoAeronavesLocal(archivo);
+    const final = archivo.aeronaves;
     registrarEventoAircraftDb({
       evento: 'actualizacion',
       ok: true,
-      registros: Object.keys(db).length,
+      registros: Object.keys(final).length,
       version: version.fechaActualizacion,
+      nuevas: integracion?.nuevas.length ?? Object.keys(dbFaa).length,
+      revisadas: integracion?.revisadas.length ?? 0,
+      sinCambios: integracion?.sinCambios ?? 0,
+      revisionesPendientes: Object.keys(archivo.revisiones).length,
+      conservadas: integracion?.conservadas.length ?? 0,
+      eliminadasFaa: integracion?.eliminadasIgnoradas.length ?? 0,
     });
-    return db;
+    return final;
   } catch (error) {
     const mensaje = mensajeDeError(error);
     registrarEventoAircraftDb({
@@ -413,6 +552,139 @@ export async function actualizarAircraftDb(): Promise<AircraftDatabase> {
     });
     throw error instanceof Error ? error : new Error(mensaje);
   }
+}
+
+// Edita una aeronave activa del archivo único. Si hay una revisión de la FAA
+// pendiente, se recalcula con los datos nuevos del usuario.
+export function editarAeronaveLocal(valor: unknown): AircraftCharacteristics {
+  const datos = validarDatosEdicionAeronave(valor);
+  const archivo = cargarArchivoAeronavesLocal();
+  if (archivo === null) {
+    throw new Error('No hay base de aeronaves local; descárgala antes de editar');
+  }
+  const existente = archivo.aeronaves[datos.icaoCode];
+  if (existente === undefined) {
+    throw new Error(`La aeronave ${datos.icaoCode} no existe en la base de aeronaves`);
+  }
+  const actualizada: AircraftCharacteristics = {
+    ...existente,
+    ...datos,
+    icaoCode: existente.icaoCode,
+    sourceVersion: existente.sourceVersion,
+  };
+  const revisiones: Record<string, RevisionAeronave> = { ...archivo.revisiones };
+  const revision = revisiones[datos.icaoCode];
+  if (revision !== undefined) {
+    const campos = camposDiferentesEntreAeronaves(actualizada, revision.propuesta);
+    if (campos.length === 0) delete revisiones[datos.icaoCode];
+    else revisiones[datos.icaoCode] = { ...revision, campos };
+  }
+  guardarArchivoAeronavesLocal({
+    ...archivo,
+    aeronaves: { ...archivo.aeronaves, [datos.icaoCode]: actualizada },
+    revisiones,
+  });
+  registrarEventoAircraftDb({ evento: 'edicion-local', icao: datos.icaoCode });
+  return actualizada;
+}
+
+// Elimina una aeronave de la base activa. La ficha se conserva en «eliminadas»
+// dentro del archivo único y no reaparece al actualizar la FAA.
+export function eliminarAeronaveLocal(icao: unknown): void {
+  if (typeof icao !== 'string' || icao.trim() === '') throw new Error('Código ICAO no válido');
+  const codigo = icao.trim().toUpperCase();
+  const archivo = cargarArchivoAeronavesLocal();
+  if (archivo === null) throw new Error('No hay base de aeronaves local');
+  const existente = archivo.aeronaves[codigo];
+  if (existente === undefined) {
+    throw new Error(`La aeronave ${codigo} no existe en la base de aeronaves`);
+  }
+  const aeronaves: AircraftDatabase = { ...archivo.aeronaves };
+  delete aeronaves[codigo];
+  const revisiones: Record<string, RevisionAeronave> = { ...archivo.revisiones };
+  delete revisiones[codigo];
+  guardarArchivoAeronavesLocal({
+    ...archivo,
+    aeronaves,
+    eliminadas: { ...archivo.eliminadas, [codigo]: existente },
+    revisiones,
+  });
+  registrarEventoAircraftDb({ evento: 'borrado-local', icao: codigo });
+}
+
+// Revisiones pendientes de datos que la FAA trae para códigos existentes.
+export function obtenerRevisionesAeronaves(): RevisionAeronave[] {
+  const archivo = cargarArchivoAeronavesLocal();
+  if (archivo === null) return [];
+  return Object.values(archivo.revisiones).sort((a, b) => a.icaoCode.localeCompare(b.icaoCode));
+}
+
+// Resuelve una revisión pendiente: aplicar = guardar los datos de la FAA;
+// descartar = conservar los datos actuales del programa.
+export function revisarAeronaveLocal(icao: unknown, aplicar: unknown): AircraftDatabase {
+  if (typeof icao !== 'string' || icao.trim() === '') throw new Error('Código ICAO no válido');
+  if (typeof aplicar !== 'boolean') throw new Error('Acción de revisión no válida');
+  const codigo = icao.trim().toUpperCase();
+  const archivo = cargarArchivoAeronavesLocal();
+  if (archivo === null) throw new Error('No hay base de aeronaves local');
+  if (archivo.revisiones[codigo] === undefined) {
+    throw new Error(`No hay datos de la FAA pendientes de revisar para ${codigo}`);
+  }
+  const actualizado = aplicar
+    ? aplicarRevisionAeronave(archivo, codigo)
+    : descartarRevisionAeronave(archivo, codigo);
+  guardarArchivoAeronavesLocal(actualizado);
+  registrarEventoAircraftDb({
+    evento: 'revision-faa',
+    icao: codigo,
+    accion: aplicar ? 'aplicada' : 'descartada',
+  });
+  return actualizado.aeronaves;
+}
+
+// Exporta el archivo único de la base de aeronaves (aeronaves activas,
+// eliminadas, revisiones pendientes y versión) al destino que elija el usuario.
+// Devuelve null si el usuario cancela el diálogo de guardado.
+export async function exportarAircraftDbLocal(
+  ventana?: BrowserWindow | null,
+): Promise<ResultadoExportacionAeronaves | null> {
+  const archivo = cargarArchivoAeronavesLocal();
+  if (archivo === null) {
+    throw new Error('No hay base de aeronaves local; descárgala antes de exportar');
+  }
+  const configuracion = cargarConfiguracion();
+  const carpetaExportacion = configuracion.carpetaExportacion;
+  const carpeta =
+    carpetaExportacion !== null && carpetaExportacion.trim() !== '' && fs.existsSync(carpetaExportacion)
+      ? carpetaExportacion
+      : app.getPath('documents');
+  const fecha = new Date().toISOString().slice(0, 10);
+  const opciones: SaveDialogOptions = {
+    title: 'Exportar base de aeronaves',
+    buttonLabel: 'Exportar',
+    defaultPath: path.join(carpeta, `StandDeck-aeronaves-${fecha}.json`),
+    filters: [{ name: 'Archivo JSON', extensions: ['json'] }],
+  };
+  const resultado =
+    ventana !== undefined && ventana !== null && !ventana.isDestroyed()
+      ? await dialog.showSaveDialog(ventana, opciones)
+      : await dialog.showSaveDialog(opciones);
+  if (resultado.canceled || resultado.filePath.trim() === '') return null;
+  let ruta = resultado.filePath.trim();
+  if (!ruta.toLowerCase().endsWith('.json')) ruta += '.json';
+  try {
+    escribirJsonAtomico(ruta, archivo);
+  } catch (error) {
+    throw new Error(`No se pudo exportar la base de aeronaves: ${mensajeDeError(error)}`);
+  }
+  const registros = Object.keys(archivo.aeronaves).length;
+  registrarEventoAircraftDb({
+    evento: 'exportacion',
+    ok: true,
+    fichero: path.basename(ruta),
+    registros,
+  });
+  return { ruta, fichero: path.basename(ruta), registros };
 }
 
 // Comprobación al arrancar la aplicación (no bloqueante):
@@ -430,12 +702,18 @@ export async function comprobarAircraftDbAlArrancar(
   const local = cargarAircraftDbLocal();
   if (local === null) {
     try {
-      const { db, version } = await descargarYParsearFAA();
-      guardarAircraftDbLocal(db, version);
+      const { db: dbFaa, version } = await descargarYParsearFAA();
+      const archivo = crearArchivoAeronavesInicial(
+        completarAeronavesConSuplemento(dbFaa) ?? dbFaa,
+        { ediciones: {}, eliminados: [] },
+        version,
+        null,
+      );
+      guardarArchivoAeronavesLocal(archivo);
       registrarEventoAircraftDb({
         evento: 'descarga-inicial',
         ok: true,
-        registros: Object.keys(db).length,
+        registros: Object.keys(archivo.aeronaves).length,
         version: version.fechaActualizacion,
       });
       avisarEstado({

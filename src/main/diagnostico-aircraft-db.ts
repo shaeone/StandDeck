@@ -7,7 +7,7 @@ import type { BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AvisoActualizacionAircraftDb, VersionInfo } from '../shared/aircraft-db';
-import { rutaAircraftDbLocal, rutaVersionAircraftDbLocal } from './aircraft-db';
+import { rutaAircraftDbLocal } from './aircraft-db';
 
 export interface UtilidadesDiagnosticoAircraftDb {
   evaluar: (ventana: BrowserWindow, codigo: string) => Promise<unknown>;
@@ -16,8 +16,19 @@ export interface UtilidadesDiagnosticoAircraftDb {
   clic: (ventana: BrowserWindow, selector: string) => Promise<void>;
 }
 
-function rutaPospuesta(): string {
-  return path.join(path.dirname(rutaAircraftDbLocal()), 'aircraft-db.postponed.json');
+interface ArchivoAeronavesDiagnostico {
+  version?: VersionInfo | null;
+  pospuesta?: VersionInfo | null;
+}
+
+function leerArchivoAeronaves(rutaDb: string): ArchivoAeronavesDiagnostico | null {
+  try {
+    const datos: unknown = JSON.parse(fs.readFileSync(rutaDb, 'utf8'));
+    if (typeof datos !== 'object' || datos === null) return null;
+    return datos as ArchivoAeronavesDiagnostico;
+  } catch {
+    return null;
+  }
 }
 
 function rutaLogAircraftDb(): string {
@@ -59,14 +70,13 @@ export async function ejecutarDiagnosticoAircraftDb(
   if (process.env['STANDDECK_DIAGNOSTICO_AIRCRAFT_DB'] !== '1') return;
   const { evaluar, volcarEstado, esperar, clic } = utilidades;
   const rutaDb = rutaAircraftDbLocal();
-  const rutaVersion = rutaVersionAircraftDbLocal();
-  const rutaPos = rutaPospuesta();
   const rutaLog = rutaLogAircraftDb();
   const abierto = "document.querySelector('#dialogo-aircraft-db')?.open === true";
 
   const descargada = await esperarDescargaInicial(ventana, evaluar, rutaLog, 30000);
+  const archivoInicial = leerArchivoAeronaves(rutaDb);
   console.log(
-    `[diagnostico:aircraft-db-inicial] descargada=${descargada} db=${fs.existsSync(rutaDb)} version=${fs.existsSync(rutaVersion)}`,
+    `[diagnostico:aircraft-db-inicial] descargada=${descargada} db=${fs.existsSync(rutaDb)} version=${archivoInicial?.version != null}`,
   );
   if (!descargada) return;
 
@@ -87,9 +97,10 @@ export async function ejecutarDiagnosticoAircraftDb(
       });
     })()`,
   );
-  const versionLocal = JSON.parse(fs.readFileSync(rutaVersion, 'utf8')) as VersionInfo;
+  const versionLocal = archivoInicial?.version ?? null;
   console.log(`[diagnostico:aircraft-db-resumen] ${String(resumen)}`);
   console.log(`[diagnostico:aircraft-db-version] ${JSON.stringify(versionLocal)}`);
+  if (versionLocal === null) return;
 
   let comprobacion: {
     hayActualizacion: boolean;
@@ -186,8 +197,7 @@ export async function ejecutarDiagnosticoAircraftDb(
     3000,
   );
   await new Promise((resolve) => setTimeout(resolve, 300));
-  const pospuesta =
-    fs.existsSync(rutaPos) ? (JSON.parse(fs.readFileSync(rutaPos, 'utf8')) as VersionInfo) : null;
+  const pospuesta = leerArchivoAeronaves(rutaDb)?.pospuesta ?? null;
   // Reenviar el aviso no debe reabrir el pop-up en la misma sesión.
   ventana.webContents.send('aircraft-db:update-available', avisoFalso);
   await new Promise((resolve) => setTimeout(resolve, 300));
@@ -257,9 +267,10 @@ export async function ejecutarDiagnosticoAircraftDb(
       });
     })()`,
   );
-  const versionFinal = JSON.parse(fs.readFileSync(rutaVersion, 'utf8')) as VersionInfo;
+  const archivoTrasActualizar = leerArchivoAeronaves(rutaDb);
+  const versionFinal = archivoTrasActualizar?.version ?? versionLocal;
   console.log(
-    `[diagnostico:aircraft-db-actualizar] ${String(trasActualizar)} pospuesta=${fs.existsSync(rutaPos)} version=${versionFinal.fechaActualizacion}`,
+    `[diagnostico:aircraft-db-actualizar] ${String(trasActualizar)} pospuesta=${archivoTrasActualizar?.pospuesta != null} version=${versionFinal.fechaActualizacion}`,
   );
 
   // 2.b Barra de herramientas: refleja la base actualizada y permite forzar la

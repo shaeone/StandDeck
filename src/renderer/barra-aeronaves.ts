@@ -75,6 +75,17 @@ export class BarraAeronaves {
       .catch(() => this.pintar());
   }
 
+  // Vuelve a leer la base local (por ejemplo, después de editar o eliminar una
+  // aeronave desde la consulta) y actualiza el contador de la barra.
+  async refrescar(): Promise<void> {
+    try {
+      this.db = await window.standdeck.aircraftDb.get();
+    } catch {
+      // Se conserva el estado anterior.
+    }
+    this.pintar();
+  }
+
   private async actualizar(): Promise<void> {
     if (this.ocupado) return;
     this.ocupado = true;
@@ -82,19 +93,31 @@ export class BarraAeronaves {
     this.pintar();
     try {
       const db = await window.standdeck.aircraftDb.update();
+      const revisiones = await window.standdeck.aircraftDb.revisiones().catch(() => []);
+      const estado = await window.standdeck.aircraftDb.estado().catch(() => null);
       this.db = db;
       const resumen = resumirBaseAeronaves(db);
-      this.estado = {
+      this.estado = estado ?? {
         fechaLocal: resumen.fecha,
         fechaRemota: null,
         hayActualizacion: false,
         actualizada: true,
       };
       this.opciones.registrar(
-        `Base de aeronaves FAA actualizada: ${resumen.registros} aeronaves (${formatearFechaCorta(resumen.fecha)}).`,
+        `Base de aeronaves FAA actualizada: ${resumen.registros} aeronaves (${formatearFechaCorta(this.estado.fechaLocal ?? resumen.fecha)}).`,
         'info',
       );
       this.opciones.notificar('Base de aeronaves actualizada', 'exito');
+      if (revisiones.length > 0) {
+        this.opciones.notificar(
+          `Hay ${revisiones.length} aeronave${revisiones.length === 1 ? '' : 's'} con datos nuevos de la FAA para revisar en «Consultar base…»`,
+          'aviso',
+        );
+        this.opciones.registrar(
+          `Base de aeronaves: ${revisiones.length} aeronave${revisiones.length === 1 ? '' : 's'} con datos de la FAA pendientes de revisar.`,
+          'aviso',
+        );
+      }
     } catch (error) {
       const mensaje = mensajeDeError(error);
       this.errorActualizacion = mensaje;
@@ -112,7 +135,8 @@ export class BarraAeronaves {
     const estado = this.estado;
 
     if (hayBase) {
-      this.texto.textContent = `${formatearFechaCorta(resumen.fecha)} · ${resumen.registros} aeronave${resumen.registros === 1 ? '' : 's'}`;
+      const fechaMostrada = estado?.fechaLocal ?? resumen.fecha;
+      this.texto.textContent = `${formatearFechaCorta(fechaMostrada)} · ${resumen.registros} aeronave${resumen.registros === 1 ? '' : 's'}`;
     } else {
       this.texto.textContent = estado === null ? 'Cargando…' : 'Sin base local';
     }
@@ -145,11 +169,11 @@ export class BarraAeronaves {
     } else if (estado.hayActualizacion) {
       textoInsignia = 'Nueva versión disponible';
       claseInsignia = 'insignia--aviso';
-      tituloInsignia = `Nueva versión FAA: ${formatearFechaCorta(estado.fechaRemota)} · instalada: ${formatearFechaCorta(resumen.fecha ?? estado.fechaLocal)}`;
+      tituloInsignia = `Nueva versión FAA: ${formatearFechaCorta(estado.fechaRemota)} · instalada: ${formatearFechaCorta(estado.fechaLocal ?? resumen.fecha)}`;
     } else {
       textoInsignia = 'Al día';
       claseInsignia = 'insignia--ok';
-      tituloInsignia = `No hay una versión más reciente en la FAA (${formatearFechaCorta(estado.fechaRemota ?? resumen.fecha ?? estado.fechaLocal)}).`;
+      tituloInsignia = `No hay una versión más reciente en la FAA (${formatearFechaCorta(estado.fechaRemota ?? estado.fechaLocal ?? resumen.fecha)}).`;
     }
     this.insignia.textContent = textoInsignia;
     this.insignia.className = `insignia ${claseInsignia}`;

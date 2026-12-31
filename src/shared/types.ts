@@ -139,6 +139,9 @@ export interface Stand extends CamposGrPlugin {
   incompatibilidades: string[];
   // Metadatos de origen
   origen: OrigenStand;
+  // false = stand desactivado: se ve en lista y mapa, pero no se exporta a GRPlugin.
+  // Ausente o true = activado.
+  activo?: boolean;
   aipOriginal?: StandAIP;
   grpluginOriginal?: StandGRPlugin;
 }
@@ -179,8 +182,9 @@ export interface ResumenCargaAip {
 
 export type EstadoCargaAip = 'cargada' | 'revision-pendiente' | 'sin-cambios';
 
-// Incompatibilidad condicional o texto que el parser no puede descifrar como
-// lista de stands. Se omite y se notifica en la revisión de cambios.
+// Texto condicional que el parser no puede descifrar como lista de stands. Se
+// omite y se notifica en la revisión de cambios; los designadores de la lista
+// se importan igualmente como incompatibles.
 export interface IncompatibilidadNoDescifrable {
   designador: string;
   texto: string;
@@ -202,6 +206,8 @@ export interface AjusteMaxAcft {
 // Datos editables de un stand nuevo antes de importarlo desde el resumen.
 export interface EdicionStandAip {
   designador: string; // designador del alta en el AIP
+  // Clave de identidad del alta en el AIP (designador + rampa si viene especificada).
+  claveAip?: string;
   rampa: string;
   maxAcft: string;
   salida: Salida;
@@ -226,7 +232,7 @@ export interface ResultadoCargaAip {
   resumen: ResumenCargaAip;
   avisos: AvisoParseo[];
   errores: AvisoParseo[];
-  // Incompatibilidades condicionales omitidas por no poder descifrarse.
+  // Texto condicional omitido por no poder descifrarse.
   noDescifrables?: IncompatibilidadNoDescifrable[];
   // Ajustes y omisiones de MAX ACFT aplicados durante el parseo.
   maxAcftAjustes?: AjusteMaxAcft[];
@@ -249,13 +255,18 @@ export interface CambioCampoAip {
   actual: string; // valor en la app (puede estar editado)
   nuevo: string; // valor en el AIP recién cargado
   // El valor actual no viene del AIP anterior (editado en la app o de GRPlugin):
-  // la casilla llega sin marcar para no pisar la edición.
+  // la casilla llega sin marcar para no pisar la edición. También es conflicto
+  // una posición que difiere en más de 25 m: llega desmarcada para verificarla.
   conflicto: boolean;
+  // Aviso adicional que se muestra en la revisión (p. ej. posición a más de 25 m).
+  aviso?: string;
 }
 
 export interface StandModificadoAip {
   id: string;
   designador: string;
+  // Clave de identidad del stand del AIP (designador + rampa si viene especificada).
+  claveAip: string;
   cambios: CambioCampoAip[];
 }
 
@@ -274,6 +285,7 @@ export interface CambioStandImportacion {
   designador: string;
   tipo: 'nuevo' | 'actualizado' | 'ignorado' | 'eliminado';
   campos: string[]; // etiquetas de los campos que cambian
+  previamenteEliminado?: boolean; // alta que ya existió y se eliminó en la app
 }
 
 // Resumen de cambios e incongruencias de un aeropuerto al importar un GRPlugin.
@@ -299,10 +311,10 @@ export interface RevisionAip {
   standsAip: number;
   standsActuales: number;
   modificados: StandModificadoAip[];
-  altas: StandAIP[]; // en el AIP nuevo y no existían
+  altas: StandAIP[]; // en el AIP nuevo y no están en el estado (incluye eliminados previamente)
+  altasPreviamenteEliminadas: string[]; // designadores de altas que ya existieron y se eliminaron
   bajas: Array<{ id: string; designador: string }>; // venían del AIP y ya no están
-  omitidos: number; // eliminados en la app que siguen en el AIP: no se re-añaden
-  // Incompatibilidades condicionales que no se pueden descifrar: se omiten y se avisan.
+  // Texto condicional que no se puede descifrar: se omite y se avisa.
   noDescifrables: IncompatibilidadNoDescifrable[];
   // Ajustes y omisiones de MAX ACFT en el AIP nuevo.
   maxAcftAjustes: AjusteMaxAcft[];
@@ -313,7 +325,8 @@ export interface RevisionAip {
 // Cambios marcados para aplicar por el usuario.
 export interface SeleccionRevisionAip {
   campos: Array<{ id: string; campos: CampoAip[] }>;
-  altas: string[]; // designadores
+  // Claves de alta: designador + rampa si viene especificada (o solo designador).
+  altas: string[];
   bajas: string[]; // ids
   // Ediciones de los stands nuevos antes de importarlos.
   ediciones?: EdicionStandAip[];
@@ -335,9 +348,9 @@ export interface ResumenCambiosAip {
   modificados: number; // stands con campos modificados
   campos: number;
   altas: number;
+  altasPreviamenteEliminadas: number;
   bajas: number;
-  omitidos: number;
-  noDescifrables: number; // incompatibilidades condicionales omitidas
+  noDescifrables: number; // textos condicionales omitidos
   maxAcftAjustes: number; // ajustes u omisiones de MAX ACFT
 }
 
@@ -482,6 +495,7 @@ export interface ApiStandDeck {
   obtenerMovimientosHistorial: (icao: string) => Promise<MovimientoHistorial[]>;
   restaurarHistorial: (icao: string, id: string) => Promise<ResultadoHistorialRestaurado>;
   deshacerUltimoCambio: (icao: string) => Promise<ResultadoHistorialRestaurado>;
+  eliminarHistorial: (icao: string) => Promise<void>;
   exportarGrPlugin: (icao: string) => Promise<ResultadoExportacion | null>;
   listarAeropuertosExportables: () => Promise<AeropuertoExportable[]>;
   exportarVariosGrPlugin: (icaos: string[]) => Promise<ResultadoExportacionConjunto | null>;
@@ -495,5 +509,6 @@ export interface ApiStandDeck {
   resetearAeropuerto: (icao: string) => Promise<void>;
   eliminarAeropuerto: (icao: string) => Promise<Aeropuerto[]>;
   abrirCarpetaDatos: (icao?: string) => Promise<void>;
+  copiarAlPortapapeles: (texto: string) => Promise<void>;
   aircraftDb: AircraftDbApi;
 }

@@ -1,5 +1,5 @@
 // Canales IPC entre el renderer y el proceso principal.
-import { BrowserWindow, ipcMain } from 'electron';
+import { BrowserWindow, clipboard, ipcMain } from 'electron';
 import type {
   Aeropuerto,
   AeropuertoExportable,
@@ -20,11 +20,16 @@ import type {
 } from '../shared/types';
 import type { RespuestaCapasOsm } from '../shared/capas-osm';
 import {
+  actualizarRadioAip,
+  completarCodigoMaximoAip,
   normalizarVersionInfo,
   resumirBaseAeronaves,
+  type AircraftCharacteristics,
   type AircraftDatabase,
   type EstadoBaseAeronaves,
   type ResultadoComprobacionVersion,
+  type ResultadoExportacionAeronaves,
+  type RevisionAeronave,
 } from '../shared/aircraft-db';
 import * as persistencia from './persistencia';
 import {
@@ -32,9 +37,14 @@ import {
   cargarAircraftDbLocal,
   cargarVersionLocal,
   comprobarVersionFAA,
+  editarAeronaveLocal,
+  eliminarAeronaveLocal,
   establecerEstadoAircraftDb,
+  exportarAircraftDbLocal,
   obtenerEstadoAircraftDb,
+  obtenerRevisionesAeronaves,
   posponerVersionFAA,
+  revisarAeronaveLocal,
 } from './aircraft-db';
 import { cargarAipDesdeArchivo, cargarAipDesdeUrl } from './carga-aip';
 import {
@@ -77,7 +87,20 @@ function exigirUrls(valor: unknown): string[] {
 function cargarStandsDeDisco(icao: unknown): ResultadoCarga {
   const codigo = exigirIcao(icao);
   const stands = persistencia.cargarStands(codigo);
-  return { icao: codigo, stands: stands ?? [], hayDatos: stands !== null };
+  if (stands === null) return { icao: codigo, stands: [], hayDatos: false };
+  // Rellena el CODE máximo vacío y sustituye el radio de GRPlugin (o el valor
+  // por defecto) por el calculado del MAX ACFT del AIP.
+  const db = cargarAircraftDbLocal();
+  const completados = completarCodigoMaximoAip(stands, db);
+  const conRadio = actualizarRadioAip(completados.stands, db);
+  if (completados.modificados > 0 || conRadio.modificados > 0) {
+    try {
+      persistencia.guardarStands(codigo, conRadio.stands, 'CODE máximo y radio deducidos del AIP');
+    } catch {
+      // Si no se puede guardar, los stands completados se usan igualmente.
+    }
+  }
+  return { icao: codigo, stands: conRadio.stands, hayDatos: true };
 }
 
 function notificarEstadoAircraftDb(estado: EstadoBaseAeronaves): void {
@@ -136,6 +159,20 @@ export function registrarIpc(): void {
 
   ipcMain.handle('historial:deshacer', (_evento, icao: unknown): ResultadoHistorialRestaurado => {
     return persistencia.deshacerUltimoCambio(exigirIcao(icao));
+  });
+
+  // Borra las copias y los movimientos del historial sin tocar los stands actuales.
+  ipcMain.handle('historial:eliminar', (_evento, icao: unknown): void => {
+    const codigo = exigirIcao(icao);
+    persistencia.eliminarHistorial(codigo);
+    persistencia.registrarLogParseo(codigo, [
+      'Historial de cambios eliminado (se conservan los stands actuales).',
+    ]);
+  });
+
+  ipcMain.handle('portapapeles:copiar', (_evento, texto: unknown): void => {
+    if (typeof texto !== 'string' || texto === '') throw new Error('Texto no válido para copiar');
+    clipboard.writeText(texto);
   });
 
   // Elimina el aeropuerto y todos sus datos guardados (no toca el log de parseo).
@@ -249,8 +286,33 @@ export function registrarIpc(): void {
     await persistencia.abrirCarpetaDatos(codigo);
   });
 
-  // Base de datos FAA de características de aeronaves (solo lectura/consulta).
+  // Base de datos FAA de características de aeronaves: consulta, edición y
+  // borrado local (con el suplemento y los cambios locales aplicados).
   ipcMain.handle('aircraft-db:get', (): AircraftDatabase | null => cargarAircraftDbLocal());
+
+  ipcMain.handle(
+    'aircraft-db:editar',
+    (_evento, datos: unknown): AircraftCharacteristics => editarAeronaveLocal(datos),
+  );
+
+  ipcMain.handle('aircraft-db:eliminar', (_evento, icao: unknown): void => {
+    eliminarAeronaveLocal(icao);
+  });
+
+  ipcMain.handle('aircraft-db:revisiones', (): RevisionAeronave[] => obtenerRevisionesAeronaves());
+
+  ipcMain.handle(
+    'aircraft-db:revisar',
+    (_evento, icao: unknown, aplicar: unknown): AircraftDatabase =>
+      revisarAeronaveLocal(icao, aplicar),
+  );
+
+  ipcMain.handle(
+    'aircraft-db:exportar',
+    async (evento): Promise<ResultadoExportacionAeronaves | null> => {
+      return exportarAircraftDbLocal(BrowserWindow.fromWebContents(evento.sender));
+    },
+  );
 
   ipcMain.handle('aircraft-db:estado', (): EstadoBaseAeronaves | null => obtenerEstadoAircraftDb());
 
@@ -263,7 +325,7 @@ export function registrarIpc(): void {
     const db = await actualizarAircraftDb();
     const resumen = resumirBaseAeronaves(db);
     const estado: EstadoBaseAeronaves = {
-      fechaLocal: resumen.fecha ?? cargarVersionLocal()?.fechaActualizacion ?? null,
+      fechaLocal: cargarVersionLocal()?.fechaActualizacion ?? resumen.fecha ?? null,
       fechaRemota: null,
       hayActualizacion: false,
       actualizada: true,

@@ -2,7 +2,8 @@
 // Characteristics Database): modelo, utilidades puras de parseo y comparación
 // de versiones. La descarga y el acceso a disco viven en src/main/aircraft-db.ts.
 import type { MotivoAjusteMaxAcft, Stand, StandAIP } from './types';
-import { USOS } from './defaults';
+import { RADIO_POR_DEFECTO, USOS } from './defaults';
+import { emparejarStands } from './emparejamiento';
 
 export interface AircraftCharacteristics {
   icaoCode: string;
@@ -55,6 +56,13 @@ export interface ResumenBaseAeronaves {
   fecha: string | null;
 }
 
+// Resultado de exportar la base de aeronaves actual a un archivo JSON.
+export interface ResultadoExportacionAeronaves {
+  ruta: string;
+  fichero: string;
+  registros: number;
+}
+
 export function resumirBaseAeronaves(db: AircraftDatabase | null): ResumenBaseAeronaves {
   if (db === null) return { registros: 0, fecha: null };
   const aeronaves = Object.values(db);
@@ -68,6 +76,444 @@ export function resumirBaseAeronaves(db: AircraftDatabase | null): ResumenBaseAe
   return { registros: aeronaves.length, fecha };
 }
 
+// Datos editables de una aeronave. El código ICAO y la versión de origen no se
+// cambian desde la edición.
+export interface DatosEdicionAeronave {
+  icaoCode: string;
+  manufacturer: string;
+  model: string;
+  wingspanM: number | null;
+  wingspanWithWingletsM: number | null;
+  lengthM: number | null;
+  tailHeightM: number | null;
+  wtcIcao: 'L' | 'M' | 'H' | 'J' | null;
+  wtcFaa: string | null;
+  mtowKg: number | null;
+  approachSpeedKt: number | null;
+}
+
+// Cambios locales sobre la base de aeronaves (FAA + suplemento): ediciones por
+// código ICAO y códigos eliminados. Solo se usa para migrar archivos antiguos.
+export interface AjustesBaseAeronaves {
+  ediciones: Record<string, AircraftCharacteristics>;
+  eliminados: string[];
+}
+
+// Campos que se comparan cuando la FAA trae datos de un código que ya existe.
+export const CAMPOS_COMPARACION_AERONAVE = [
+  { campo: 'manufacturer', etiqueta: 'Fabricante' },
+  { campo: 'model', etiqueta: 'Modelo' },
+  { campo: 'wingspanM', etiqueta: 'Envergadura sin winglets' },
+  { campo: 'wingspanWithWingletsM', etiqueta: 'Envergadura con winglets' },
+  { campo: 'lengthM', etiqueta: 'Longitud' },
+  { campo: 'tailHeightM', etiqueta: 'Altura de cola' },
+  { campo: 'wtcIcao', etiqueta: 'WTC ICAO' },
+  { campo: 'wtcFaa', etiqueta: 'WTC FAA' },
+  { campo: 'mtowKg', etiqueta: 'MTOW' },
+  { campo: 'approachSpeedKt', etiqueta: 'Velocidad de aproximación' },
+] as const;
+
+export type CampoRevisionAeronave = (typeof CAMPOS_COMPARACION_AERONAVE)[number]['campo'];
+
+// Diferencia pendiente de revisar: la FAA propone otros datos para una
+// aeronave que ya existe en la base del programa.
+export interface RevisionAeronave {
+  icaoCode: string;
+  propuesta: AircraftCharacteristics;
+  campos: CampoRevisionAeronave[];
+  version: string;
+}
+
+// Archivo único de la base de aeronaves del programa. Incluye la versión FAA,
+// la versión pospuesta, las aeronaves activas, las eliminadas (se conservan) y
+// las diferencias de la FAA pendientes de revisar.
+export const FORMATO_ARCHIVO_AERONAVES = 2;
+
+export interface BaseAeronavesArchivo {
+  formato: typeof FORMATO_ARCHIVO_AERONAVES;
+  version: VersionInfo | null;
+  pospuesta: VersionInfo | null;
+  aeronaves: AircraftDatabase;
+  eliminadas: AircraftDatabase;
+  revisiones: Record<string, RevisionAeronave>;
+}
+
+// Resultado de integrar una descarga de la FAA en la base del programa.
+export interface ResultadoIntegracionFaa {
+  archivo: BaseAeronavesArchivo;
+  nuevas: string[];
+  revisadas: string[];
+  sinCambios: number;
+  conservadas: string[];
+  eliminadasIgnoradas: string[];
+}
+
+const MAX_TEXTO_AERONAVE = 120;
+const MAX_MEDIDA_M = 1000;
+const MAX_MTOW_KG = 10_000_000;
+const MAX_VELOCIDAD_KT = 1000;
+
+function normalizarTextoAeronave(valor: unknown, etiqueta: string): string {
+  if (typeof valor !== 'string') throw new Error(`${etiqueta} no válido`);
+  const texto = valor.replace(/\s+/g, ' ').trim();
+  if (texto.length > MAX_TEXTO_AERONAVE) {
+    throw new Error(`${etiqueta} no puede superar ${MAX_TEXTO_AERONAVE} caracteres`);
+  }
+  return texto;
+}
+
+function normalizarNumeroAeronave(
+  valor: unknown,
+  etiqueta: string,
+  maximo: number,
+  decimales: number,
+): number | null {
+  if (valor === null || valor === undefined) return null;
+  if (typeof valor !== 'number' || !Number.isFinite(valor)) {
+    throw new Error(`${etiqueta} debe ser un número`);
+  }
+  if (valor <= 0) throw new Error(`${etiqueta} debe ser mayor que 0`);
+  if (valor > maximo) throw new Error(`${etiqueta} no puede superar ${maximo}`);
+  const factor = 10 ** decimales;
+  return Math.round(valor * factor) / factor;
+}
+
+// Valida y normaliza los datos editables de una aeronave. Lanza un error con
+// un mensaje en español si algún campo no es válido.
+export function validarDatosEdicionAeronave(valor: unknown): DatosEdicionAeronave {
+  if (typeof valor !== 'object' || valor === null || Array.isArray(valor)) {
+    throw new Error('Datos de la aeronave no válidos');
+  }
+  const registro = valor as Record<string, unknown>;
+  const icaoCode = typeof registro['icaoCode'] === 'string' ? registro['icaoCode'].trim().toUpperCase() : '';
+  if (icaoCode === '' || icaoCode.length > 16) throw new Error('Código ICAO no válido');
+  const manufacturer = normalizarTextoAeronave(registro['manufacturer'] ?? '', 'Fabricante');
+  const model = normalizarTextoAeronave(registro['model'] ?? '', 'Modelo');
+  if (manufacturer === '' && model === '') throw new Error('Escribe el fabricante o el modelo');
+
+  const wtcBruto = registro['wtcIcao'];
+  let wtcIcao: 'L' | 'M' | 'H' | 'J' | null = null;
+  if (wtcBruto !== null && wtcBruto !== undefined && wtcBruto !== '') {
+    wtcIcao = normalizarWtcIcao(wtcBruto);
+    if (wtcIcao === null) throw new Error('El WTC ICAO debe ser L, M, H o J');
+  }
+
+  const wtcFaaBruto = registro['wtcFaa'];
+  let wtcFaa: string | null = null;
+  if (wtcFaaBruto !== null && wtcFaaBruto !== undefined) {
+    if (typeof wtcFaaBruto !== 'string') throw new Error('El WTC FAA no es válido');
+    const texto = wtcFaaBruto.trim();
+    if (texto.length > 40) throw new Error('El WTC FAA no puede superar 40 caracteres');
+    wtcFaa = texto === '' ? null : texto;
+  }
+
+  return {
+    icaoCode,
+    manufacturer,
+    model,
+    wingspanM: normalizarNumeroAeronave(
+      registro['wingspanM'],
+      'La envergadura sin winglets',
+      MAX_MEDIDA_M,
+      2,
+    ),
+    wingspanWithWingletsM: normalizarNumeroAeronave(
+      registro['wingspanWithWingletsM'],
+      'La envergadura con winglets',
+      MAX_MEDIDA_M,
+      2,
+    ),
+    lengthM: normalizarNumeroAeronave(registro['lengthM'], 'La longitud', MAX_MEDIDA_M, 2),
+    tailHeightM: normalizarNumeroAeronave(
+      registro['tailHeightM'],
+      'La altura de cola',
+      MAX_MEDIDA_M,
+      2,
+    ),
+    wtcIcao,
+    wtcFaa,
+    mtowKg: normalizarNumeroAeronave(registro['mtowKg'], 'El MTOW', MAX_MTOW_KG, 0),
+    approachSpeedKt: normalizarNumeroAeronave(
+      registro['approachSpeedKt'],
+      'La velocidad de aproximación',
+      MAX_VELOCIDAD_KT,
+      1,
+    ),
+  };
+}
+
+// Valida el fichero de cambios locales. Tolera entradas dañadas y devuelve null
+// solo si la estructura general no es válida.
+export function normalizarAjustesAeronaves(valor: unknown): AjustesBaseAeronaves | null {
+  if (typeof valor !== 'object' || valor === null || Array.isArray(valor)) return null;
+  const registro = valor as Record<string, unknown>;
+  const ediciones: Record<string, AircraftCharacteristics> = {};
+  const brutoEdiciones = registro['ediciones'];
+  if (brutoEdiciones !== undefined) {
+    if (typeof brutoEdiciones !== 'object' || brutoEdiciones === null || Array.isArray(brutoEdiciones)) {
+      return null;
+    }
+    for (const [codigo, dato] of Object.entries(brutoEdiciones as Record<string, unknown>)) {
+      try {
+        const datos = validarDatosEdicionAeronave(dato);
+        const clave = codigo.trim().toUpperCase();
+        if (clave === '' || datos.icaoCode !== clave) continue;
+        const registroDato = dato as Record<string, unknown>;
+        const sourceVersion =
+          typeof registroDato['sourceVersion'] === 'string' ? registroDato['sourceVersion'].trim() : '';
+        ediciones[clave] = { ...datos, icaoCode: clave, sourceVersion };
+      } catch {
+        // Entrada dañada: se ignora.
+      }
+    }
+  }
+  const eliminados: string[] = [];
+  const brutoEliminados = registro['eliminados'];
+  if (brutoEliminados !== undefined) {
+    if (!Array.isArray(brutoEliminados)) return null;
+    for (const codigo of brutoEliminados) {
+      if (typeof codigo !== 'string') continue;
+      const clave = codigo.trim().toUpperCase();
+      if (clave !== '' && !eliminados.includes(clave)) eliminados.push(clave);
+    }
+  }
+  return { ediciones, eliminados };
+}
+
+// Aplica los cambios locales a una copia de la base. Los borrados se aplican
+// primero; una edición nunca revive un código eliminado.
+export function aplicarAjustesAeronaves(
+  db: AircraftDatabase,
+  ajustes: AjustesBaseAeronaves,
+): AircraftDatabase {
+  const resultado: AircraftDatabase = { ...db };
+  for (const codigo of ajustes.eliminados) delete resultado[codigo];
+  for (const [codigo, datos] of Object.entries(ajustes.ediciones)) {
+    if (ajustes.eliminados.includes(codigo)) continue;
+    resultado[codigo] = { ...datos, icaoCode: codigo };
+  }
+  return resultado;
+}
+
+// --- Archivo único de la base de aeronaves ----------------------------------
+
+function esMapaAeronavesValido(valor: unknown): valor is AircraftDatabase {
+  if (typeof valor !== 'object' || valor === null || Array.isArray(valor)) return false;
+  return Object.entries(valor as Record<string, unknown>).every(([codigo, dato]) => {
+    if (typeof dato !== 'object' || dato === null || Array.isArray(dato)) return false;
+    return (dato as Record<string, unknown>)['icaoCode'] === codigo;
+  });
+}
+
+function esCampoRevisionValido(valor: unknown): valor is CampoRevisionAeronave {
+  return CAMPOS_COMPARACION_AERONAVE.some(({ campo }) => campo === valor);
+}
+
+// Valida y normaliza el archivo único leído de disco o recibido por IPC.
+// Devuelve null si la estructura general no es válida.
+export function normalizarArchivoAeronaves(valor: unknown): BaseAeronavesArchivo | null {
+  if (typeof valor !== 'object' || valor === null || Array.isArray(valor)) return null;
+  const registro = valor as Record<string, unknown>;
+  if (registro['formato'] !== FORMATO_ARCHIVO_AERONAVES) return null;
+  const aeronaves = registro['aeronaves'];
+  const eliminadas = registro['eliminadas'];
+  if (!esMapaAeronavesValido(aeronaves) || !esMapaAeronavesValido(eliminadas)) return null;
+  for (const codigo of Object.keys(eliminadas)) {
+    if (aeronaves[codigo] !== undefined) return null;
+  }
+  let version: VersionInfo | null = null;
+  const brutoVersion = registro['version'];
+  if (brutoVersion !== null && brutoVersion !== undefined) {
+    version = normalizarVersionInfo(brutoVersion);
+    if (version === null) return null;
+  }
+  let pospuesta: VersionInfo | null = null;
+  const brutoPospuesta = registro['pospuesta'];
+  if (brutoPospuesta !== null && brutoPospuesta !== undefined) {
+    pospuesta = normalizarVersionInfo(brutoPospuesta);
+    if (pospuesta === null) return null;
+  }
+  const brutoRevisiones = registro['revisiones'];
+  if (typeof brutoRevisiones !== 'object' || brutoRevisiones === null || Array.isArray(brutoRevisiones)) {
+    return null;
+  }
+  const revisiones: Record<string, RevisionAeronave> = {};
+  for (const [codigo, bruto] of Object.entries(brutoRevisiones as Record<string, unknown>)) {
+    if (typeof bruto !== 'object' || bruto === null || Array.isArray(bruto)) return null;
+    const dato = bruto as Record<string, unknown>;
+    if (dato['icaoCode'] !== codigo) return null;
+    if (!esMapaAeronavesValido({ [codigo]: dato['propuesta'] })) return null;
+    const camposBrutos = dato['campos'];
+    if (!Array.isArray(camposBrutos) || !camposBrutos.every(esCampoRevisionValido)) return null;
+    if (typeof dato['version'] !== 'string' || dato['version'].trim() === '') return null;
+    revisiones[codigo] = {
+      icaoCode: codigo,
+      propuesta: { ...(dato['propuesta'] as AircraftCharacteristics) },
+      campos: [...camposBrutos],
+      version: dato['version'].trim(),
+    };
+  }
+  return {
+    formato: FORMATO_ARCHIVO_AERONAVES,
+    version,
+    pospuesta,
+    aeronaves: { ...aeronaves },
+    eliminadas: { ...eliminadas },
+    revisiones,
+  };
+}
+
+export function esBaseAeronavesArchivo(valor: unknown): valor is BaseAeronavesArchivo {
+  return normalizarArchivoAeronaves(valor) !== null;
+}
+
+// Campos en los que difieren dos fichas de una misma aeronave. La versión de
+// origen no se compara: no es un dato de la aeronave.
+export function camposDiferentesEntreAeronaves(
+  actual: AircraftCharacteristics,
+  propuesta: AircraftCharacteristics,
+): CampoRevisionAeronave[] {
+  const campos: CampoRevisionAeronave[] = [];
+  for (const { campo } of CAMPOS_COMPARACION_AERONAVE) {
+    const valorActual = actual[campo];
+    const valorPropuesto = propuesta[campo];
+    const iguales =
+      typeof valorActual === 'string' && typeof valorPropuesto === 'string'
+        ? valorActual.trim() === valorPropuesto.trim()
+        : valorActual === valorPropuesto;
+    if (!iguales) campos.push(campo);
+  }
+  return campos;
+}
+
+// Crea el archivo único a partir de una base completa y los ajustes antiguos
+// (ediciones y códigos eliminados). Los eliminados se conservan en el archivo.
+export function crearArchivoAeronavesInicial(
+  dbCompleta: AircraftDatabase,
+  ajustes: AjustesBaseAeronaves,
+  version: VersionInfo | null,
+  pospuesta: VersionInfo | null = null,
+): BaseAeronavesArchivo {
+  const aeronaves = aplicarAjustesAeronaves(dbCompleta, ajustes);
+  const eliminadas: AircraftDatabase = {};
+  for (const codigo of ajustes.eliminados) {
+    const registro = ajustes.ediciones[codigo] ?? dbCompleta[codigo];
+    if (registro !== undefined) eliminadas[codigo] = { ...registro, icaoCode: codigo };
+  }
+  return {
+    formato: FORMATO_ARCHIVO_AERONAVES,
+    version,
+    pospuesta,
+    aeronaves,
+    eliminadas,
+    revisiones: {},
+  };
+}
+
+// Integra una descarga de la FAA en la base del programa:
+//   - Código nuevo: se añade automáticamente.
+//   - Código existente con datos distintos: queda pendiente de revisar y no se
+//     pisa el dato actual.
+//   - Código existente con los mismos datos: no cambia (solo la versión).
+//   - Código eliminado por el usuario: se mantiene eliminado.
+//   - Código que ya no está en la FAA: se conserva en la base del programa.
+export function integrarFaaEnArchivo(
+  archivo: BaseAeronavesArchivo,
+  faa: AircraftDatabase,
+  version: VersionInfo,
+): ResultadoIntegracionFaa {
+  const aeronaves: AircraftDatabase = { ...archivo.aeronaves };
+  const eliminadas: AircraftDatabase = { ...archivo.eliminadas };
+  const revisiones: Record<string, RevisionAeronave> = {};
+  const nuevas: string[] = [];
+  const revisadas: string[] = [];
+  const eliminadasIgnoradas: string[] = [];
+  let sinCambios = 0;
+  const codigosFaa = new Set(Object.keys(faa));
+
+  for (const [codigo, propuesta] of Object.entries(faa)) {
+    if (eliminadas[codigo] !== undefined) {
+      eliminadasIgnoradas.push(codigo);
+      continue;
+    }
+    const actual = aeronaves[codigo];
+    if (actual === undefined) {
+      aeronaves[codigo] = { ...propuesta, icaoCode: codigo };
+      nuevas.push(codigo);
+      continue;
+    }
+    const campos = camposDiferentesEntreAeronaves(actual, propuesta);
+    if (campos.length === 0) {
+      sinCambios += 1;
+      if (actual.sourceVersion !== propuesta.sourceVersion) {
+        aeronaves[codigo] = { ...actual, sourceVersion: propuesta.sourceVersion };
+      }
+      continue;
+    }
+    revisiones[codigo] = {
+      icaoCode: codigo,
+      propuesta: { ...propuesta, icaoCode: codigo },
+      campos,
+      version: version.fechaActualizacion,
+    };
+    revisadas.push(codigo);
+  }
+
+  const conservadas: string[] = [];
+  for (const codigo of Object.keys(aeronaves)) {
+    if (!codigosFaa.has(codigo)) conservadas.push(codigo);
+  }
+
+  return {
+    archivo: {
+      formato: FORMATO_ARCHIVO_AERONAVES,
+      version,
+      pospuesta: null,
+      aeronaves,
+      eliminadas,
+      revisiones,
+    },
+    nuevas,
+    revisadas,
+    sinCambios,
+    conservadas,
+    eliminadasIgnoradas,
+  };
+}
+
+// Aplica los datos propuestos por la FAA y quita la revisión pendiente.
+export function aplicarRevisionAeronave(
+  archivo: BaseAeronavesArchivo,
+  icao: string,
+): BaseAeronavesArchivo {
+  const codigo = icao.trim().toUpperCase();
+  const revision = archivo.revisiones[codigo];
+  if (revision === undefined) return archivo;
+  const revisiones: Record<string, RevisionAeronave> = { ...archivo.revisiones };
+  delete revisiones[codigo];
+  if (archivo.eliminadas[codigo] !== undefined) return { ...archivo, revisiones };
+  return {
+    ...archivo,
+    aeronaves: {
+      ...archivo.aeronaves,
+      [codigo]: { ...revision.propuesta, icaoCode: codigo },
+    },
+    revisiones,
+  };
+}
+
+// Descarta los datos propuestos por la FAA y conserva el dato actual.
+export function descartarRevisionAeronave(
+  archivo: BaseAeronavesArchivo,
+  icao: string,
+): BaseAeronavesArchivo {
+  const codigo = icao.trim().toUpperCase();
+  if (archivo.revisiones[codigo] === undefined) return archivo;
+  const revisiones: Record<string, RevisionAeronave> = { ...archivo.revisiones };
+  delete revisiones[codigo];
+  return { ...archivo, revisiones };
+}
+
 // API de la base de datos de aeronaves expuesta en window.standdeck.aircraftDb
 // (y como alias en window.api.aircraftDb).
 export interface AircraftDbApi {
@@ -75,6 +521,11 @@ export interface AircraftDbApi {
   estado: () => Promise<EstadoBaseAeronaves | null>;
   checkUpdate: () => Promise<ResultadoComprobacionVersion>;
   update: () => Promise<AircraftDatabase>;
+  editar: (datos: DatosEdicionAeronave) => Promise<AircraftCharacteristics>;
+  eliminar: (icaoCode: string) => Promise<void>;
+  revisiones: () => Promise<RevisionAeronave[]>;
+  revisar: (icaoCode: string, aplicar: boolean) => Promise<AircraftDatabase>;
+  exportar: () => Promise<ResultadoExportacionAeronaves | null>;
   postpone: (version: VersionInfo) => Promise<void>;
   onUpdateAvailable: (callback: (aviso: AvisoActualizacionAircraftDb) => void) => void;
   onEstado: (callback: (estado: EstadoBaseAeronaves) => void) => void;
@@ -780,6 +1231,8 @@ const ALIAS_CODIGOS_AERONAVES: Readonly<Record<string, string>> = {
   SA341: 'GAZL', SA342: 'GAZL',
   BO105: 'B105',
   BK117: 'BK17',
+  // Aviones anfibios de extinción (el AIP puede escribir CL-215)
+  CL215: 'CL2T',
   // AgustaWestland / Leonardo
   AW109: 'A109', A109A: 'A109', A109E: 'A109', A109S: 'A109', AW109E: 'A109', AW109S: 'A109',
   AW119: 'A119',
@@ -1077,6 +1530,219 @@ export function dimensionesAipDeStand(stand: Stand, db: AircraftDatabase | null)
   return combinarExplicitasYFaa(explicitas, calcularDimensionesFaa(stand.maxAcft, db));
 }
 
+// Código de referencia OACI (A-F) que corresponde a una envergadura en metros:
+// A < 15, B 15-<24, C 24-<36, D 36-<52, E 52-<65 y F 65-80. Devuelve null si
+// no hay una envergadura válida o si supera 80 m (no hay código OACI mayor).
+export function codigoOaciDesdeEnvergadura(envergaduraM: number | null | undefined): string | null {
+  if (typeof envergaduraM !== 'number' || !Number.isFinite(envergaduraM) || envergaduraM <= 0) {
+    return null;
+  }
+  if (envergaduraM > 80) return null;
+  if (envergaduraM >= 65) return 'F';
+  if (envergaduraM >= 52) return 'E';
+  if (envergaduraM >= 36) return 'D';
+  if (envergaduraM >= 24) return 'C';
+  if (envergaduraM >= 15) return 'B';
+  return 'A';
+}
+
+// Código máximo deducido del texto de MAX ACFT: metros explícitos o código ICAO
+// con la tabla FAA. No usa las observaciones.
+export function codigoMaximoDeMaxAcft(maxAcft: string, db: AircraftDatabase | null): string | null {
+  if (typeof maxAcft !== 'string' || maxAcft.trim() === '') return null;
+  const dimensiones = combinarExplicitasYFaa(
+    dimensionesExplicitasDeAip({ maxAcft }, false),
+    calcularDimensionesFaa(maxAcft, db),
+  );
+  return codigoOaciDesdeEnvergadura(dimensiones.wingspanMax);
+}
+
+// Código máximo deducido del AIP del stand (MAX ACFT, medidas explícitas o
+// tabla FAA). Sin aipOriginal solo usa el texto de maxAcft del stand. Si el
+// MAX ACFT no está en la base FAA, usa la envergadura ya guardada del stand.
+export function codigoMaximoAipDeStand(stand: Stand, db: AircraftDatabase | null): string | null {
+  if (stand.aipOriginal !== undefined) {
+    const dimensiones = dimensionesAipDeStand(stand, db);
+    const codigo = codigoOaciDesdeEnvergadura(dimensiones.wingspanMax);
+    if (codigo !== null) return codigo;
+    if (dimensiones.wingspanMax === null && stand.maxAcft.trim() !== '') {
+      return codigoOaciDesdeEnvergadura(stand.wingspanMax);
+    }
+    return null;
+  }
+  const codigo = codigoMaximoDeMaxAcft(stand.maxAcft, db);
+  if (codigo !== null) return codigo;
+  return stand.maxAcft.trim() !== '' ? codigoOaciDesdeEnvergadura(stand.wingspanMax) : null;
+}
+
+// Recalcula el CODE máximo de un stand cuando cambia su MAX ACFT. Si en la
+// misma edición el usuario también cambió CODE, se conserva su elección. Si el
+// nuevo MAX ACFT no permite deducir envergadura, se conserva el CODE actual,
+// salvo que fuera el deducido del MAX ACFT anterior (entonces se vacía).
+export function recalcularCodigoMaximoAlCambiarMaxAcft(
+  anterior: Stand,
+  nuevo: Stand,
+  db: AircraftDatabase | null,
+): Stand {
+  if (nuevo.maxAcft.trim() === anterior.maxAcft.trim()) return nuevo;
+  if (nuevo.codeMax !== anterior.codeMax) return nuevo;
+  const codigo = codigoMaximoAipDeStand(nuevo, db);
+  if (codigo !== null) return { ...nuevo, codeMax: codigo };
+  const codigoAnterior = codigoMaximoAipDeStand(anterior, db);
+  if (anterior.codeMax !== '' && anterior.codeMax === codigoAnterior) {
+    return { ...nuevo, codeMax: '' };
+  }
+  return nuevo;
+}
+
+export interface ResultadoCodigoMaximoAip {
+  stands: Stand[];
+  modificados: number;
+}
+
+// Rellena codeMax vacío con el código deducido del AIP (MAX ACFT). No cambia los
+// códigos ya designados.
+export function completarCodigoMaximoAip(
+  actuales: readonly Stand[],
+  db: AircraftDatabase | null,
+): ResultadoCodigoMaximoAip {
+  const stands: Stand[] = [];
+  let modificados = 0;
+  for (const stand of actuales) {
+    if (stand.codeMax !== '') {
+      stands.push(stand);
+      continue;
+    }
+    const codigo = codigoMaximoAipDeStand(stand, db);
+    if (codigo === null) {
+      stands.push(stand);
+      continue;
+    }
+    stands.push({ ...stand, codeMax: codigo });
+    modificados += 1;
+  }
+  return { stands, modificados };
+}
+
+// Radio del área circular (m) que contiene una aeronave de estas medidas: mitad
+// de la diagonal entre envergadura y longitud, redondeado al alza. Devuelve
+// null si falta alguna de las dos medidas.
+export function radioDesdeDimensiones(
+  dimensiones: Pick<Dimensiones, 'wingspanMax' | 'lengthMax'>,
+): number | null {
+  const { wingspanMax, lengthMax } = dimensiones;
+  if (
+    wingspanMax === null ||
+    lengthMax === null ||
+    !Number.isFinite(wingspanMax) ||
+    !Number.isFinite(lengthMax) ||
+    wingspanMax <= 0 ||
+    lengthMax <= 0
+  ) {
+    return null;
+  }
+  return redondearMetrosAlAlza(Math.hypot(wingspanMax, lengthMax) / 2);
+}
+
+// Radio deducido del texto de MAX ACFT: metros explícitos o tabla FAA
+// (envergadura y longitud). Si falta una medida, devuelve null.
+export function radioDesdeMaxAcft(maxAcft: string, db: AircraftDatabase | null): number | null {
+  if (typeof maxAcft !== 'string' || maxAcft.trim() === '') return null;
+  const dimensiones = combinarExplicitasYFaa(
+    dimensionesExplicitasDeAip({ maxAcft }, false),
+    calcularDimensionesFaa(maxAcft, db),
+  );
+  return radioDesdeDimensiones(dimensiones);
+}
+
+// Radio del stand deducido del AIP (MAX ACFT, medidas explícitas o tabla FAA).
+// Sin aipOriginal solo usa el MAX ACFT del stand. Si el MAX ACFT no da medidas,
+// usa la envergadura y longitud ya guardadas del stand.
+export function radioAipDeStand(stand: Stand, db: AircraftDatabase | null): number | null {
+  const aip = stand.aipOriginal;
+  const dimensiones =
+    aip !== undefined
+      ? dimensionesAipDeStand(stand, db)
+      : combinarExplicitasYFaa(
+          dimensionesExplicitasDeAip({ maxAcft: stand.maxAcft }, false),
+          calcularDimensionesFaa(stand.maxAcft, db),
+        );
+  const directo = radioDesdeDimensiones(dimensiones);
+  if (directo !== null) return directo;
+  if (stand.maxAcft.trim() === '') return null;
+  return radioDesdeDimensiones({
+    wingspanMax: dimensiones.wingspanMax ?? stand.wingspanMax,
+    lengthMax: dimensiones.lengthMax ?? stand.lengthMax,
+  });
+}
+
+// Recalcula el radio del stand cuando cambia su MAX ACFT. Si en la misma
+// edición el usuario también cambió el radio, se conserva su elección. Si el
+// nuevo MAX ACFT no permite calcularlo, se vuelve a 32 m salvo que el radio
+// actual fuera una edición manual (entonces se conserva).
+export function recalcularRadioAlCambiarMaxAcft(
+  anterior: Stand,
+  nuevo: Stand,
+  db: AircraftDatabase | null,
+): Stand {
+  if (nuevo.maxAcft.trim() === anterior.maxAcft.trim()) return nuevo;
+  if (nuevo.radio !== anterior.radio) return nuevo;
+  const radio = radioAipDeStand(nuevo, db);
+  if (radio !== null) return { ...nuevo, radio };
+  const radioAnterior = radioAipDeStand(anterior, db);
+  if (anterior.radio !== RADIO_POR_DEFECTO && anterior.radio === radioAnterior) {
+    return { ...nuevo, radio: RADIO_POR_DEFECTO };
+  }
+  return nuevo;
+}
+
+// Recalcula CODE máximo y radio tras cambiar MAX ACFT (editor y revisión del AIP).
+export function recalcularDerivadosAlCambiarMaxAcft(
+  anterior: Stand,
+  nuevo: Stand,
+  db: AircraftDatabase | null,
+): Stand {
+  return recalcularRadioAlCambiarMaxAcft(
+    anterior,
+    recalcularCodigoMaximoAlCambiarMaxAcft(anterior, nuevo, db),
+    db,
+  );
+}
+
+// Radio que debe tener un stand: el calculado del AIP si el actual procede de
+// GRPlugin o es el valor por defecto; un radio editado a mano se conserva.
+export function radioVigenteDeStand(stand: Stand, db: AircraftDatabase | null): number {
+  const radioGrPlugin = stand.grpluginOriginal?.radio;
+  const procedeGrPlugin = radioGrPlugin !== undefined && stand.radio === radioGrPlugin;
+  if (!procedeGrPlugin && stand.radio !== RADIO_POR_DEFECTO) return stand.radio;
+  return radioAipDeStand(stand, db) ?? RADIO_POR_DEFECTO;
+}
+
+export interface ResultadoRadioAip {
+  stands: Stand[];
+  modificados: number;
+}
+
+// Descarta los radios procedentes de GRPlugin o dejados en el valor por defecto
+// y los sustituye por el radio calculado del MAX ACFT (32 m si no hay datos).
+export function actualizarRadioAip(
+  actuales: readonly Stand[],
+  db: AircraftDatabase | null,
+): ResultadoRadioAip {
+  const stands: Stand[] = [];
+  let modificados = 0;
+  for (const stand of actuales) {
+    const radio = radioVigenteDeStand(stand, db);
+    if (radio === stand.radio) {
+      stands.push(stand);
+      continue;
+    }
+    stands.push({ ...stand, radio });
+    modificados += 1;
+  }
+  return { stands, modificados };
+}
+
 export function dimensionesDeStand(
   stand: Pick<Stand, 'wingspanMax' | 'lengthMax' | 'heightMax'>,
 ): Dimensiones {
@@ -1215,22 +1881,25 @@ export interface ResultadoDimensionesAip {
 
 // Al importar un AIP en un aeropuerto con datos guardados: escribe ancho, largo y
 // alto del AIP en los campos GRPlugin de cada stand con el mismo designador y
-// avisa si hay diferencia con lo que ya había. Si el AIP y el GRPlugin difieren,
+// rampa (o la posición más cercana si falta la rampa) y avisa si hay diferencia
+// con lo que ya había. También designa el CODE máximo (A-F) según la envergadura
+// máxima del AIP y calcula el radio del stand. Si el AIP y el GRPlugin difieren,
 // prevalece el AIP.
 export function fusionarDimensionesAipEnStands(
   actuales: readonly Stand[],
   aipNuevo: readonly StandAIP[],
   db: AircraftDatabase | null,
 ): ResultadoDimensionesAip {
-  const porClave = new Map(aipNuevo.map((aip) => [aip.designador.trim().toUpperCase(), aip]));
+  const pares = emparejarStands(actuales, aipNuevo);
   const stands: Stand[] = [];
   const avisos: string[] = [];
   let modificados = 0;
-  for (const stand of actuales) {
-    const aip = porClave.get(stand.designador.trim().toUpperCase());
+  actuales.forEach((stand, indice) => {
+    const indiceAip = pares[indice] ?? -1;
+    const aip = indiceAip === -1 ? undefined : aipNuevo[indiceAip];
     if (aip === undefined) {
       stands.push(stand);
-      continue;
+      return;
     }
     const existentes = dimensionesEfectivasDeStand(stand, db);
     const nuevas = dimensionesAipDeStandAip(aip, db);
@@ -1244,18 +1913,40 @@ export function fusionarDimensionesAipEnStands(
       'nueva',
     );
     avisos.push(...combinadas.avisos);
+    const codigoNuevo = codigoOaciDesdeEnvergadura(nuevas.wingspanMax);
+    const codigoCambiado = codigoNuevo !== null && codigoNuevo !== stand.codeMax;
+    if (codigoCambiado && stand.codeMax !== '') {
+      avisos.push(
+        `Stand ${stand.designador}: CODE máximo distinto entre ${etiquetaActual} (${stand.codeMax}) y AIP (${codigoNuevo}); ` +
+          `prevalece AIP (${codigoNuevo}).`,
+      );
+    }
+    const codeMax = codigoNuevo ?? stand.codeMax;
+    const radioNuevo = radioDesdeDimensiones(nuevas) ?? RADIO_POR_DEFECTO;
+    const radioAnteriorAip = radioAipDeStand(stand, db);
+    const procedeGrPlugin =
+      stand.grpluginOriginal !== undefined && stand.radio === stand.grpluginOriginal.radio;
+    const reemplazarRadio =
+      procedeGrPlugin ||
+      stand.radio === RADIO_POR_DEFECTO ||
+      (radioAnteriorAip !== null && stand.radio === radioAnteriorAip);
+    const radio = reemplazarRadio ? radioNuevo : stand.radio;
     const camposActuales = dimensionesDeStand(stand);
-    if (CAMPOS_DIMENSION.some((campo) => combinadas.dimensiones[campo] !== camposActuales[campo])) {
-      stands.push({ ...stand, ...combinadas.dimensiones });
+    if (
+      CAMPOS_DIMENSION.some((campo) => combinadas.dimensiones[campo] !== camposActuales[campo]) ||
+      codeMax !== stand.codeMax ||
+      radio !== stand.radio
+    ) {
+      stands.push({ ...stand, ...combinadas.dimensiones, codeMax, radio });
       modificados += 1;
     } else {
       stands.push(stand);
     }
-  }
+  });
   return { stands, avisos, modificados };
 }
 
-// Búsqueda de aeronaves por ICAO o por nombre (fabricante y modelo), sin
+// Búsqueda de aeronaves por ICAO, alias o nombre (fabricante y modelo), sin
 // distinguir mayúsculas ni acentos. Sin consulta devuelve la lista ordenada.
 export function buscarAeronavesFaa(
   consulta: string,
@@ -1272,18 +1963,27 @@ export function buscarAeronavesFaa(
       .trim();
   const terminos = normalizar(consulta).split(' ').filter((termino) => termino !== '');
   const completo = terminos.join(' ');
+  const compacto = completo.replace(/ /g, '');
+  // Los alias se buscan igual que el código ICAO: CL215 o CL-215 → CL2T.
+  const aliasPorCodigo = new Map<string, string[]>();
+  for (const [alias, codigo] of Object.entries(ALIAS_CODIGOS_AERONAVES)) {
+    const lista = aliasPorCodigo.get(codigo);
+    if (lista === undefined) aliasPorCodigo.set(codigo, [normalizar(alias)]);
+    else lista.push(normalizar(alias));
+  }
   const candidatos: Array<{ aeronave: AircraftCharacteristics; puntuacion: number }> = [];
   for (const aeronave of Object.values(db)) {
     const icao = normalizar(aeronave.icaoCode);
+    const alias = aliasPorCodigo.get(aeronave.icaoCode.toUpperCase()) ?? [];
     const nombre = normalizar(`${aeronave.manufacturer} ${aeronave.model}`);
     if (terminos.length === 0) {
       candidatos.push({ aeronave, puntuacion: 10 });
       continue;
     }
-    const texto = `${icao} ${nombre}`;
+    const texto = `${icao} ${alias.join(' ')} ${nombre}`;
     if (!terminos.every((termino) => texto.includes(termino))) continue;
     let puntuacion = 5;
-    if (icao === completo) puntuacion = 0;
+    if (icao === completo || alias.includes(compacto)) puntuacion = 0;
     else if (icao.startsWith(terminos[0] ?? '')) puntuacion = 1;
     else if (icao.includes(terminos[0] ?? '')) puntuacion = 2;
     else if (nombre.startsWith(terminos[0] ?? '')) puntuacion = 3;
@@ -1302,6 +2002,9 @@ export function buscarAeronavesFaa(
 //   (metros explícitos o tabla FAA según MAX ACFT).
 // - Si MAX ACFT se editó en la app, se recalcula con el valor nuevo.
 // - Las medidas máximas se redondean al alza a metros enteros (34.11 → 35).
+// - Si CODE máximo está vacío, se deduce del MAX ACFT del AIP.
+// - El radio se calcula del MAX ACFT si el actual procede de GRPlugin o es el
+//   valor por defecto; un radio editado a mano se conserva.
 export function prepararStandsParaExportar(
   stands: readonly Stand[],
   db: AircraftDatabase | null,
@@ -1309,7 +2012,15 @@ export function prepararStandsParaExportar(
   return stands.map((stand) => {
     const exportables = redondearDimensionesAlAlza(dimensionesEfectivasDeStand(stand, db));
     const actuales = dimensionesDeStand(stand);
-    if (CAMPOS_DIMENSION.every((campo) => actuales[campo] === exportables[campo])) return stand;
-    return { ...stand, ...exportables };
+    const codeMax = stand.codeMax === '' ? (codigoMaximoAipDeStand(stand, db) ?? '') : stand.codeMax;
+    const radio = radioVigenteDeStand(stand, db);
+    if (
+      codeMax === stand.codeMax &&
+      radio === stand.radio &&
+      CAMPOS_DIMENSION.every((campo) => actuales[campo] === exportables[campo])
+    ) {
+      return stand;
+    }
+    return { ...stand, ...exportables, codeMax, radio };
   });
 }
