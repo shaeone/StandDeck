@@ -2376,6 +2376,29 @@ body.redimensionando {
   min-width: 96px;
 }
 
+/* Sugerencias de aeronaves en la revisión del AIP (lista flotante). */
+.revision-buscador {
+  position: relative;
+  display: inline-block;
+  width: 170px;
+  max-width: 100%;
+}
+.revision-buscador .revision-entrada {
+  width: 100%;
+}
+.revision-tabla--altas .revision-buscador {
+  width: 120px;
+}
+.revision-sugerencias {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: auto;
+  width: 300px;
+  max-width: calc(100vw - 16px);
+  z-index: 1300;
+}
+
 /* Menú contextual de mapa y lista */
 .menu-contextual {
   position: fixed;

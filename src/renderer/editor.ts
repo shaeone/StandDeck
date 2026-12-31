@@ -28,6 +28,7 @@ import {
   USOS,
 } from '../shared/defaults';
 import {
+  normalizarMaxAcft,
   recalcularCodigoMaximoAlCambiarMaxAcft,
   recalcularDerivadosAlCambiarMaxAcft,
   type AircraftDatabase,
@@ -811,6 +812,15 @@ export class EditorStand {
     const errores: string[] = [];
     const conocidos = new Set(opciones.otrosDesignadores.map((otro) => otro.trim().toUpperCase()));
 
+    // MAX ACFT: misma validación que al importar el AIP (código de la base o metros).
+    const maxAcftTexto = this.campo('ed-maxacft').value.trim();
+    const maxAcftNormalizado = normalizarMaxAcft(maxAcftTexto, db);
+    if (maxAcftTexto !== '' && maxAcftNormalizado.valor === '') {
+      errores.push(
+        `Máx. aeronave: «${maxAcftTexto}» no válido. Escribe un código ICAO de la base de aeronaves o una medida en metros.`,
+      );
+    }
+
     const designador = this.campo('ed-designador').value.trim();
     const salida = this.select('ed-salida').value as Salida;
     const schengen = this.select('ed-schengen').value as CamposGrPlugin['schengen'];
@@ -935,7 +945,7 @@ export class EditorStand {
       icao: original.icao,
       designador,
       rampa: this.campo('ed-rampa').value.trim(),
-      maxAcft: this.campo('ed-maxacft').value.trim(),
+      maxAcft: maxAcftNormalizado.valor,
       salida,
       radio,
       lat,

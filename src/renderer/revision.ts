@@ -12,9 +12,10 @@ import type {
   StandAIP,
 } from '../shared/types';
 import { ETIQUETA_SALIDA, SALIDAS } from '../shared/defaults';
-import { normalizarMaxAcft } from '../shared/aircraft-db';
+import { normalizarMaxAcft, type AircraftDatabase } from '../shared/aircraft-db';
 import { claveStand } from '../shared/emparejamiento';
 import { escaparHtml } from './util';
+import { BuscadorAeronaves } from './buscador-aeronaves';
 
 export interface AccionesRevision {
   alAplicar: (seleccion: SeleccionRevisionAip) => void;
@@ -30,6 +31,13 @@ function obtenerElemento<T extends HTMLElement>(raiz: ParentNode, selector: stri
   const elemento = raiz.querySelector<T>(selector);
   if (elemento === null) throw new Error(`Elemento no encontrado en la interfaz: ${selector}`);
   return elemento;
+}
+
+let secuenciaListaSugerencias = 0;
+
+function idListaSugerencias(): string {
+  secuenciaListaSugerencias += 1;
+  return `revision-sugerencias-${secuenciaListaSugerencias}`;
 }
 
 function valorHtml(valor: string): string {
@@ -78,14 +86,15 @@ function controlCambioAip(id: string, designador: string, cambio: CambioCampoAip
       <input type="number" step="any" ${datos} data-posicion="lon" class="revision-entrada revision-entrada--coord" value="${escaparHtml(lon)}"${placeholderLon} ${aria}${pista} autocomplete="off" />
     </span>`;
   }
-  const ancho =
-    cambio.campo === 'maxAcft'
-      ? 'revision-entrada--max'
-      : cambio.campo === 'incompatibilidades'
-        ? 'revision-entrada--incomp'
-        : 'revision-entrada--corta';
-  const placeholder = cambio.campo === 'maxAcft' ? ' placeholder="ICAO o metros"' : '';
-  return `<input type="text" ${datos} class="revision-entrada revision-entrada--cambio ${ancho}" value="${escaparHtml(cambio.nuevo)}"${placeholder} ${aria} autocomplete="off" />`;
+  if (cambio.campo === 'maxAcft') {
+    const idLista = idListaSugerencias();
+    return `<div class="editor-buscador revision-buscador">
+      <input type="text" ${datos} class="revision-entrada revision-entrada--cambio revision-entrada--max" value="${escaparHtml(cambio.nuevo)}" placeholder="ICAO o metros" title="Escribe un ICAO o nombre (buscador) o metros; también puedes escribirlo a mano" ${aria} autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${idLista}" />
+      <div id="${idLista}" class="editor-sugerencias revision-sugerencias" role="listbox" aria-label="Sugerencias de aeronaves" hidden></div>
+    </div>`;
+  }
+  const ancho = cambio.campo === 'incompatibilidades' ? 'revision-entrada--incomp' : 'revision-entrada--corta';
+  return `<input type="text" ${datos} class="revision-entrada revision-entrada--cambio ${ancho}" value="${escaparHtml(cambio.nuevo)}" ${aria} autocomplete="off" />`;
 }
 
 // Fila editable de un stand nuevo en el resumen de la importación.
@@ -104,11 +113,15 @@ function filaAlta(aip: StandAIP, previamenteEliminado = false): string {
     ? ' <span class="revision-alta__previa" title="Este stand ya existía y se eliminó en la app. Se vuelve a ofrecer desmarcado.">Eliminado previamente</span>'
     : '';
   const marcada = previamenteEliminado ? '' : ' checked';
+  const idListaMax = idListaSugerencias();
   return `<tr class="revision-alta${previamenteEliminado ? ' revision-alta--previa' : ''}" data-alta="${clave}">
     <td class="revision-alta__marca"><input type="checkbox" data-tipo="alta" value="${clave}"${marcada} aria-label="Importar el stand ${etiqueta}" /></td>
     <td class="revision-designador">${etiqueta}${marcaPrevia}</td>
     <td><input type="text" data-edicion="rampa" class="revision-entrada revision-entrada--corta" value="${escaparHtml(aip.rampa)}" aria-label="Rampa del stand ${designador}" autocomplete="off" /></td>
-    <td><input type="text" data-edicion="maxAcft" class="revision-entrada revision-entrada--max" value="${escaparHtml(aip.maxAcft)}" placeholder="ICAO o metros" title="Solo código ICAO o medida en metros; con dos aeronaves se elige la mayor" aria-label="Máx. aeronave del stand ${designador}" autocomplete="off" /></td>
+    <td><div class="editor-buscador revision-buscador">
+      <input type="text" data-edicion="maxAcft" class="revision-entrada revision-entrada--max" value="${escaparHtml(aip.maxAcft)}" placeholder="ICAO o metros" title="Escribe un ICAO o nombre (buscador) o metros; también puedes escribirlo a mano" aria-label="Máx. aeronave del stand ${designador}" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${idListaMax}" />
+      <div id="${idListaMax}" class="editor-sugerencias revision-sugerencias" role="listbox" aria-label="Sugerencias de aeronaves" hidden></div>
+    </div></td>
     <td><select data-edicion="salida" class="revision-entrada" aria-label="Salida del stand ${designador}">${opcionesSalida(aip.salida)}</select></td>
     <td><input type="text" data-edicion="incompatibilidades" class="revision-entrada revision-entrada--incomp" value="${escaparHtml(aip.incompatibilidades.join(', '))}" placeholder="Separados por comas" aria-label="Incompatibilidades del stand ${designador}" autocomplete="off" /></td>
     <td><input type="number" data-edicion="lat" class="revision-entrada revision-entrada--coord" step="any" value="${latValor}" aria-label="Latitud del stand ${designador}" autocomplete="off" /></td>
@@ -131,6 +144,12 @@ export class DialogoRevision {
   private alSeleccionarEnMapa: AccionesRevision['alSeleccionarEnMapa'] | null = null;
   private cerrandoParaMapa = false;
   private altaEnMapa: string | null = null;
+  private db: AircraftDatabase | null = null;
+  private buscadores: Array<{
+    entrada: HTMLInputElement;
+    lista: HTMLElement;
+    buscador: BuscadorAeronaves;
+  }> = [];
 
   constructor(dialogo: HTMLDialogElement) {
     this.dialogo = dialogo;
@@ -166,14 +185,20 @@ export class DialogoRevision {
         this.actualizarContador();
       }
     });
+    // La lista de sugerencias es flotante: se recoloca al mover la tabla o la ventana.
+    this.contenido.addEventListener('scroll', () => this.posicionarSugerenciasVisibles(), true);
+    window.addEventListener('resize', () => this.posicionarSugerenciasVisibles());
 
     // Esc o Cancelar descartan la revisión. Tras aplicar, alCancelar ya es null.
     this.dialogo.addEventListener('close', () => {
       // Cierre temporal para elegir coordenadas en el mapa: se conserva el resumen.
       if (this.cerrandoParaMapa) {
         this.cerrandoParaMapa = false;
+        for (const item of this.buscadores) item.buscador.cerrar();
         return;
       }
+      for (const item of this.buscadores) item.buscador.cerrar();
+      this.buscadores = [];
       const cancelar = this.alCancelar;
       this.alAplicar = null;
       this.alCancelar = null;
@@ -183,13 +208,20 @@ export class DialogoRevision {
     });
   }
 
-  abrir(revision: RevisionAip, acciones: AccionesRevision): void {
+  abrir(
+    revision: RevisionAip,
+    acciones: AccionesRevision,
+    db: AircraftDatabase | null = null,
+  ): void {
     this.alAplicar = acciones.alAplicar;
     this.alCancelar = acciones.alCancelar;
     this.alSeleccionarEnMapa = acciones.alSeleccionarEnMapa;
+    this.db = db;
     this.cerrandoParaMapa = false;
     this.altaEnMapa = null;
     this.mostrarError(null);
+    for (const item of this.buscadores) item.buscador.cerrar();
+    this.buscadores = [];
     this.altasOriginales = new Map(
       revision.altas.map((aip) => [claveStand(aip.designador, aip.rampa), aip]),
     );
@@ -221,7 +253,7 @@ export class DialogoRevision {
               const aviso = cambio.aviso !== undefined
                 ? ` <span class="revision-aviso revision-aviso--posicion" title="La posición actual y la del AIP difieren en más de 25 m. La casilla llega desmarcada para verificarlo manualmente.">${escaparHtml(cambio.aviso)}</span>`
                 : cambio.conflicto
-                  ? ' <span class="revision-aviso" title="El valor actual no viene del AIP anterior. Márcalo solo si quieres sustituirlo por el del AIP nuevo.">editado en la app</span>'
+                  ? ' <span class="revision-aviso" title="El valor actual no coincide con el del AIP anterior. Márcalo solo si quieres sustituirlo por el del AIP nuevo.">valor distinto del AIP anterior</span>'
                   : '';
               const idCasilla = `revision-campo-${escaparHtml(modificado.id)}-${cambio.campo}`;
               return `<div class="revision-cambio${cambio.conflicto ? ' revision-cambio--conflicto' : ''}" data-cambio-id="${escaparHtml(modificado.id)}" data-cambio-campo="${cambio.campo}">
@@ -362,6 +394,7 @@ export class DialogoRevision {
       </div>
       <div id="revision-lista" class="revision-lista">${partes.join('')}</div>`;
 
+    this.crearBuscadoresMaxAcft();
     this.dialogo.showModal();
     this.actualizarContador();
     this.botonCancelar.focus();
@@ -418,6 +451,46 @@ export class DialogoRevision {
     }
   }
 
+  // Buscador de aeronaves en los campos Máx. aeronave (altas y campos modificados).
+  private crearBuscadoresMaxAcft(): void {
+    const entradas = [
+      ...this.contenido.querySelectorAll<HTMLInputElement>(
+        'input[data-edicion="maxAcft"], input[data-edicion-campo="maxAcft"]',
+      ),
+    ];
+    for (const entrada of entradas) {
+      const contenedor = entrada.closest<HTMLElement>('.revision-buscador');
+      const lista = contenedor?.querySelector<HTMLElement>('.revision-sugerencias') ?? null;
+      if (lista === null) continue;
+      const buscador = new BuscadorAeronaves(entrada, lista);
+      const posicionar = (): void => this.posicionarLista(entrada, lista);
+      entrada.addEventListener('focus', posicionar);
+      entrada.addEventListener('input', posicionar);
+      this.buscadores.push({ entrada, lista, buscador });
+      buscador.actualizarDb(this.db);
+    }
+  }
+
+  private posicionarLista(entrada: HTMLInputElement, lista: HTMLElement): void {
+    if (lista.hidden) return;
+    const rect = entrada.getBoundingClientRect();
+    const ancho = Math.min(Math.max(rect.width, 280), Math.max(200, window.innerWidth - 16));
+    const izquierda = Math.max(8, Math.min(rect.left, window.innerWidth - ancho - 8));
+    lista.style.width = `${Math.round(ancho)}px`;
+    lista.style.left = `${Math.round(izquierda)}px`;
+    const altura = lista.offsetHeight;
+    const debajo = rect.bottom + 4;
+    const encima = rect.top - altura - 4;
+    const top = debajo + altura > window.innerHeight - 8 && encima >= 8 ? encima : debajo;
+    lista.style.top = `${Math.round(top)}px`;
+  }
+
+  private posicionarSugerenciasVisibles(): void {
+    for (const item of this.buscadores) {
+      if (!item.lista.hidden) this.posicionarLista(item.entrada, item.lista);
+    }
+  }
+
   private mostrarError(mensaje: string | null): void {
     if (mensaje === null) {
       this.error.hidden = true;
@@ -451,9 +524,9 @@ export class DialogoRevision {
       fila.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-edicion="${campo}"]`)?.value.trim() ?? '';
 
     const maxAcft = valor('maxAcft');
-    if (maxAcft !== '' && normalizarMaxAcft(maxAcft, null).valor === '') {
+    if (maxAcft !== '' && normalizarMaxAcft(maxAcft, this.db).valor === '') {
       this.mostrarError(
-        `Máx. aeronave del stand ${designador} no válido: «${maxAcft}». Escribe un código ICAO o una medida en metros.`,
+        `Máx. aeronave del stand ${designador} no válido: «${maxAcft}». Escribe un código ICAO de la base de aeronaves o una medida en metros.`,
       );
       return null;
     }
@@ -541,9 +614,9 @@ export class DialogoRevision {
     } else {
       const control = controles[0];
       valor = (control?.value ?? '').trim();
-      if (campo === 'maxAcft' && valor !== '' && normalizarMaxAcft(valor, null).valor === '') {
+      if (campo === 'maxAcft' && valor !== '' && normalizarMaxAcft(valor, this.db).valor === '') {
         this.mostrarError(
-          `Máx. aeronave del stand ${designador} no válido: «${valor}». Escribe un código ICAO o una medida en metros.`,
+          `Máx. aeronave del stand ${designador} no válido: «${valor}». Escribe un código ICAO de la base de aeronaves o una medida en metros.`,
         );
         return null;
       }

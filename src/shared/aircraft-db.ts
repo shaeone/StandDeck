@@ -1298,27 +1298,18 @@ function interpretarMedidaMetrosPura(texto: string): string | null {
   return `${valor} m`;
 }
 
-// Códigos ICAO de tipo de aeronave formados solo por letras que no están en la
-// base FAA local (CRJX = CRJ-1000) y que el AIP puede usar en MAX ACFT.
-const CODIGOS_ICAO_SOLO_LETRAS = new Set(['CRJX']);
-
-// Resuelve alias y variantes del código (EC-145 → EC45, S-70 → H60). Acepta
-// códigos sintácticamente válidos aunque la base no los tenga.
+// Resuelve alias y variantes del código (EC-145 → EC45, S-70 → H60). Solo
+// acepta códigos que existan en la base de aeronaves consultada, sin depender
+// de si el código tiene letras o números.
 export function resolverCodigoAeronave(codigo: string, db: AircraftDatabase | null = null): string | null {
+  if (db === null) return null;
   const normalizado = codigo.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (normalizado === '') return null;
-  if (db !== null && Object.prototype.hasOwnProperty.call(db, normalizado)) return normalizado;
+  if (Object.prototype.hasOwnProperty.call(db, normalizado)) return normalizado;
   const alias = ALIAS_CODIGOS_AERONAVES[normalizado];
-  if (alias !== undefined) return alias;
-  if (db !== null) {
-    const dato = datosFaaDeCodigo(normalizado, db);
-    if (dato !== undefined) return dato.icaoCode;
-  }
-  if (CODIGOS_ICAO_SOLO_LETRAS.has(normalizado)) return normalizado;
-  // Código ICAO de tipo de aeronave: 2-4 letras/números con al menos una letra y un número.
-  if (/^[A-Z0-9]{2,4}$/.test(normalizado) && /[A-Z]/.test(normalizado) && /[0-9]/.test(normalizado)) {
-    return normalizado;
-  }
+  if (alias !== undefined && Object.prototype.hasOwnProperty.call(db, alias)) return alias;
+  const dato = datosFaaDeCodigo(normalizado, db);
+  if (dato !== undefined) return dato.icaoCode;
   return null;
 }
 

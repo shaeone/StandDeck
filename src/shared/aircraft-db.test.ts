@@ -1190,17 +1190,31 @@ test('prepararStandsParaExportar: ancho, largo y alto mayores y redondeados al a
 });
 
 test('resolverCodigoAeronave: alias con guion y códigos ICAO', () => {
-  assert.equal(resolverCodigoAeronave('EC-145', DB), 'EC45');
-  assert.equal(resolverCodigoAeronave('ec145', DB), 'EC45');
-  assert.equal(resolverCodigoAeronave('S-70', DB), 'H60');
-  assert.equal(resolverCodigoAeronave('A-109', DB), 'A109');
-  assert.equal(resolverCodigoAeronave('CL215', DB), 'CL2T');
-  assert.equal(resolverCodigoAeronave('CL-215', DB), 'CL2T');
-  assert.equal(resolverCodigoAeronave('CRJX', DB), 'CRJX');
-  assert.equal(resolverCodigoAeronave('B738', null), 'B738');
-  assert.equal(resolverCodigoAeronave('HEL', DB), null);
-  assert.equal(resolverCodigoAeronave('MAX', DB), null);
-  assert.equal(resolverCodigoAeronave('19.50', DB), null);
+  const conAliasYLetras: AircraftDatabase = {
+    ...DB,
+    H60: aeronave('H60', 'SIKORSKY', 'Sikorsky UH-60', 16.36),
+    A109: aeronave('A109', 'AGUSTA', 'Agusta A109', 11),
+    CL2T: aeronave('CL2T', 'CANADAIR', 'Canadair CL-215', 28.6),
+    CRJX: aeronave('CRJX', 'BOMBARDIER', 'Bombardier CRJ-1000', 26.18),
+    GLEX: aeronave('GLEX', 'BOMBARDIER', 'Bombardier Global Express', 28.65),
+  };
+  assert.equal(resolverCodigoAeronave('EC-145', conAliasYLetras), 'EC45');
+  assert.equal(resolverCodigoAeronave('ec145', conAliasYLetras), 'EC45');
+  assert.equal(resolverCodigoAeronave('S-70', conAliasYLetras), 'H60');
+  assert.equal(resolverCodigoAeronave('A-109', conAliasYLetras), 'A109');
+  assert.equal(resolverCodigoAeronave('CL215', conAliasYLetras), 'CL2T');
+  assert.equal(resolverCodigoAeronave('CL-215', conAliasYLetras), 'CL2T');
+  assert.equal(resolverCodigoAeronave('CRJX', conAliasYLetras), 'CRJX');
+  assert.equal(resolverCodigoAeronave('GLEX', conAliasYLetras), 'GLEX');
+  // Solo son válidos los códigos que existen en la base consultada.
+  assert.equal(resolverCodigoAeronave('GLEX', DB), null);
+  assert.equal(resolverCodigoAeronave('CRJX', DB), null);
+  assert.equal(resolverCodigoAeronave('GLEX', null), null);
+  assert.equal(resolverCodigoAeronave('B738', null), null);
+  assert.equal(resolverCodigoAeronave('S-70', DB), null);
+  assert.equal(resolverCodigoAeronave('HEL', conAliasYLetras), null);
+  assert.equal(resolverCodigoAeronave('MAX', conAliasYLetras), null);
+  assert.equal(resolverCodigoAeronave('19.50', conAliasYLetras), null);
 });
 
 test('normalizarMaxAcft: solo medida en metros o código ICAO, con notas fuera', () => {
@@ -1209,6 +1223,10 @@ test('normalizarMaxAcft: solo medida en metros o código ICAO, con notas fuera',
   assert.deepEqual(normalizarMaxAcft('D = 23 m', DB), { valor: '23 m', tipo: 'medida' });
   assert.deepEqual(normalizarMaxAcft('HEL MAX DIM 14 m', DB), { valor: '14 m', tipo: 'medida' });
   assert.deepEqual(normalizarMaxAcft('A320', DB), { valor: 'A320', tipo: 'icao' });
+  const dbConGlex = { ...DB, GLEX: aeronave('GLEX', 'BOMBARDIER', 'Bombardier Global Express', 28.65) };
+  assert.deepEqual(normalizarMaxAcft('glex', dbConGlex), { valor: 'GLEX', tipo: 'icao' });
+  assert.equal(normalizarMaxAcft('GLEX', DB).valor, '');
+  assert.equal(normalizarMaxAcft('GLEX', null).valor, '');
   assert.deepEqual(normalizarMaxAcft('EC-145 (4)', DB), { valor: 'EC45', tipo: 'icao' });
   assert.deepEqual(normalizarMaxAcft('B738 (2)', DB), { valor: 'B738', tipo: 'icao' });
   assert.equal(normalizarMaxAcft('', DB).valor, '');
@@ -1237,8 +1255,8 @@ test('normalizarMaxAcft: con dos aeronaves elige la de mayor tamaño', () => {
   const conDos = normalizarMaxAcft('A320/A321', DB);
   assert.equal(conDos.ajuste?.motivo, 'aeronave-mayor');
   assert.match(conDos.ajuste?.detalle ?? '', /A321 \(mayor tamaño entre A320, A321\)/);
-  // Sin base de datos no se puede comparar: se conserva el primer código válido.
-  assert.equal(normalizarMaxAcft('A320/A321', null).valor, 'A320');
+  // Sin base de datos ningún código es válido: se omite el texto.
+  assert.equal(normalizarMaxAcft('A320/A321', null).valor, '');
 });
 
 test('ajustes locales: validación de la edición y borrado sin modificar la base', () => {

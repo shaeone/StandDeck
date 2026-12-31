@@ -61,6 +61,22 @@ test('aplica todos los campos comunes a la vez y conserva el resto y el origen',
     wingspanMin: 25,
     lengthMin: 30,
   });
+  const dbB789: AircraftDatabase = {
+    B789: {
+      icaoCode: 'B789',
+      manufacturer: 'BOEING',
+      model: 'Boeing 787-9',
+      wingspanM: 60.12,
+      wingspanWithWingletsM: null,
+      lengthM: 62.8,
+      tailHeightM: null,
+      wtcIcao: null,
+      wtcFaa: null,
+      mtowKg: null,
+      approachSpeedKt: null,
+      sourceVersion: 'test',
+    },
+  };
   const resultado = aplicarEdicionMasiva([stand], new Set(['a']), {
     use: 'a, h',
     wtc: 'lm',
@@ -97,7 +113,7 @@ test('aplica todos los campos comunes a la vez y conserva el resto y el origen',
     maxAcft: 'B789',
     rampa: 'R2',
     incompatibilidades: ['E1'],
-  });
+  }, dbB789);
 
   assert.deepEqual(resultado.errores, []);
   assert.equal(resultado.modificados, 1);
@@ -486,6 +502,18 @@ const DB: AircraftDatabase = {
   A388: aeronavePrueba('A388', 79.77),
   C172: aeronavePrueba('C172', 11),
 };
+
+test('Máx. aeronave en masa se valida contra la base de aeronaves', () => {
+  const stands = [crearStand('a', '1', { maxAcft: 'A320' })];
+  const ids = new Set(['a']);
+  const invalido = aplicarEdicionMasiva(stands, ids, { maxAcft: 'GLEX' }, DB);
+  assert.match(invalido.errores.join('\n'), /Máx. aeronave: «GLEX» no válido/);
+  assert.equal(invalido.modificados, 0);
+  const conGlex: AircraftDatabase = { ...DB, GLEX: aeronavePrueba('GLEX', 28.65) };
+  const valido = aplicarEdicionMasiva(stands, ids, { maxAcft: 'glex' }, conGlex);
+  assert.deepEqual(valido.errores, []);
+  assert.equal(valido.stands[0]?.maxAcft, 'GLEX');
+});
 
 test('al cambiar Máx. aeronave en masa recalcula CODE máximo según la envergadura', () => {
   const stands = [crearStand('a', '1', { maxAcft: 'A320', codeMin: 'A', codeMax: 'C' })];

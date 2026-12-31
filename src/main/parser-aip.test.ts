@@ -32,16 +32,45 @@ function avionPrueba(icaoCode: string, wingspanM: number, lengthM: number): Airc
   };
 }
 
-// Base mínima para probar la elección de la aeronave de mayor tamaño en MAX ACFT.
+// Base de prueba con las aeronaves que usan los fixtures del AIP.
 const DB_PRUEBA: AircraftDatabase = {
-  B744: avionPrueba('B744', 59.65, 70.68),
+  A124: avionPrueba('A124', 73.3, 69.1),
+  A139: avionPrueba('A139', 13.8, 13.53),
+  A320: avionPrueba('A320', 35.81, 37.57),
+  A321: avionPrueba('A321', 35.81, 44.51),
+  A333: avionPrueba('A333', 60.3, 63.69),
+  A339: avionPrueba('A339', 64, 63.66),
   A346: avionPrueba('A346', 63.46, 75.35),
-  B748: avionPrueba('B748', 68.4, 76.26),
-  A388: avionPrueba('A388', 79.77, 72.73),
-  B763: avionPrueba('B763', 50.9, 54.96),
-  B412: avionPrueba('B412', 14.9, 14.1),
+  A359: avionPrueba('A359', 64.75, 66.8),
   A35K: avionPrueba('A35K', 64.74, 73.58),
+  A388: avionPrueba('A388', 79.77, 72.73),
   A21N: avionPrueba('A21N', 35.81, 44.5),
+  AT72: avionPrueba('AT72', 27.05, 27.17),
+  B3XM: avionPrueba('B3XM', 35.9, 39.5),
+  B412: avionPrueba('B412', 14.9, 14.1),
+  B738: avionPrueba('B738', 35.79, 39.47),
+  B744: avionPrueba('B744', 59.65, 70.68),
+  B748: avionPrueba('B748', 68.4, 76.26),
+  B752: avionPrueba('B752', 38.05, 47.32),
+  B753: avionPrueba('B753', 38.05, 54.25),
+  B762: avionPrueba('B762', 47.57, 47.24),
+  B763: avionPrueba('B763', 50.9, 54.96),
+  B764: avionPrueba('B764', 51.9, 61.37),
+  B772: avionPrueba('B772', 60.93, 63.73),
+  BE20: avionPrueba('BE20', 16.61, 13.36),
+  C172: avionPrueba('C172', 11, 8.28),
+  CRJ9: avionPrueba('CRJ9', 24.85, 36.4),
+  CRJX: avionPrueba('CRJX', 26.18, 39.04),
+  E135: avionPrueba('E135', 20.04, 26.33),
+  E190: avionPrueba('E190', 28.72, 36.24),
+  EC45: avionPrueba('EC45', 11, 13),
+  F900: avionPrueba('F900', 19.33, 20.21),
+  G200: avionPrueba('G200', 17.7, 18.9),
+  GL7T: avionPrueba('GL7T', 31.7, 33.5),
+  GLF4: avionPrueba('GLF4', 23.7, 26.9),
+  MD88: avionPrueba('MD88', 32.8, 45.06),
+  PA34: avionPrueba('PA34', 11.86, 8.72),
+  S61: avionPrueba('S61', 18.9, 17.4),
 };
 
 const CERCA = (actual: number, esperado: number, tolerancia = 1e-6): void => {
@@ -53,7 +82,7 @@ const CERCA = (actual: number, esperado: number, tolerancia = 1e-6): void => {
 
 describe('parsearAIP con HTML de ejemplo (formato AIP con separadores)', () => {
   const html = leerFixture('aip-ejemplo.html');
-  const resultado = parsearAIPDetallado(html, 'LEMD');
+  const resultado = parsearAIPDetallado(html, 'LEMD', DB_PRUEBA);
 
   it('encuentra la tabla PRKG entre varias tablas y extrae los stands válidos', () => {
     // El 426 no tiene coordenada válida: se avisa, pero también se añade.
@@ -108,7 +137,7 @@ describe('parsearAIP con HTML de ejemplo (formato AIP con separadores)', () => {
   });
 
   it('parsearAIPDetallado devuelve los stands y sus avisos', () => {
-    assert.equal(parsearAIPDetallado(html, 'LEMD').stands.length, 5);
+    assert.equal(parsearAIPDetallado(html, 'LEMD', DB_PRUEBA).stands.length, 5);
   });
 });
 
@@ -147,7 +176,7 @@ describe('parsearAIP con HTML real del AIP de ENAIRE', () => {
     assert.equal(stand('54')?.maxAcft, 'A346');
     assert.equal(stand('118')?.maxAcft, 'A388');
     assert.equal(stand('308')?.maxAcft, 'B763');
-    // CRJX es un código ICAO válido aunque la base no lo tenga: no se omite.
+    // CRJX es un código ICAO de solo letras que existe en la base: no se omite.
     assert.equal(stand('123B')?.maxAcft, 'CRJX');
     assert.equal(resultado.maxAcftAjustes.length, 7);
     assert.ok(resultado.maxAcftAjustes.every((ajuste) => ajuste.motivo === 'aeronave-mayor'));
@@ -195,7 +224,7 @@ describe('parsearAIP: designador duplicado según la rampa', () => {
 });
 
 describe('parsearAIP con incompatibilidades condicionales (LECO PDC 1)', () => {
-  const resultado = parsearAIPDetallado(leerFixture('LECO-pdc-1.html'), 'LECO');
+  const resultado = parsearAIPDetallado(leerFixture('LECO-pdc-1.html'), 'LECO', DB_PRUEBA);
   const stand = (designador: string) => resultado.stands.find((s) => s.designador === designador);
 
   it('importa todos los stands y solo los designadores legibles de sus incompatibilidades', () => {
@@ -416,7 +445,7 @@ describe('parsearAIP: aeronave máxima, USE desde HEL/GA y envergadura en metros
     </tbody>
   </table></body></html>`;
 
-  const resultado = parsearAIPDetallado(html, 'LEMD');
+  const resultado = parsearAIPDetallado(html, 'LEMD', DB_PRUEBA);
   const stand = (designador: string) => resultado.stands.find((s) => s.designador === designador);
 
   it('lee la columna REMARKS y extrae MAX ACFT limpio (solo metros o código ICAO)', () => {

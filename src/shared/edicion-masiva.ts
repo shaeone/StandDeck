@@ -2,6 +2,7 @@
 // Módulo puro: no toca disco ni interfaz; la app lo usa antes de guardar.
 import type { Heading, RestriccionSchengen, Salida, Stand } from './types';
 import {
+  normalizarMaxAcft,
   recalcularCodigoMaximoAlCambiarMaxAcft,
   type AircraftDatabase,
 } from './aircraft-db';
@@ -207,6 +208,7 @@ function normalizarCambios(
   cambios: CambiosMasivos,
   errores: string[],
   conocidos: ReadonlySet<string>,
+  db: AircraftDatabase | null,
 ): CambiosNormalizados {
   const normalizado: CambiosNormalizados = {};
   let hayAlgunCampo = false;
@@ -438,7 +440,14 @@ function normalizarCambios(
 
   if (cambios.maxAcft !== undefined) {
     hayAlgunCampo = true;
-    normalizado.maxAcft = cambios.maxAcft.trim();
+    const normalizadoMaxAcft = normalizarMaxAcft(cambios.maxAcft, db);
+    if (cambios.maxAcft.trim() !== '' && normalizadoMaxAcft.valor === '') {
+      errores.push(
+        `Máx. aeronave: «${cambios.maxAcft.trim()}» no válido. Escribe un código ICAO de la base de aeronaves o una medida en metros.`,
+      );
+    } else {
+      normalizado.maxAcft = normalizadoMaxAcft.valor;
+    }
   }
 
   if (cambios.rampa !== undefined) {
@@ -600,7 +609,7 @@ export function aplicarEdicionMasiva(
 ): ResultadoEdicionMasiva {
   const errores: string[] = [];
   const conocidos = new Set(stands.map((stand) => stand.designador.trim().toUpperCase()));
-  const normalizados = normalizarCambios(cambios, errores, conocidos);
+  const normalizados = normalizarCambios(cambios, errores, conocidos, db);
   if (ids.size === 0) errores.push('No hay stands seleccionados.');
   if (errores.length === 0) revisarRangos(stands, ids, normalizados, errores, db);
   if (errores.length > 0) return { stands: [...stands], modificados: 0, errores };

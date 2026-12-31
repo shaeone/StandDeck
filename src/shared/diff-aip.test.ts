@@ -126,7 +126,7 @@ describe('calcularRevisionAip · diff del AIP al recargar', () => {
     );
   });
 
-  it('un campo editado en la app que el AIP cambia es conflicto; si el AIP no lo cambia no se lista', () => {
+  it('un campo editado en la app es conflicto aunque el AIP no lo haya cambiado', () => {
     const previo = aip('02');
     const actuales = estadoDesde(previo);
     actuales[0]!.rampa = 'EDITADA';
@@ -148,10 +148,31 @@ describe('calcularRevisionAip · diff del AIP al recargar', () => {
       ],
     );
 
-    // El AIP no cambia la rampa: la edición del usuario no se lista ni se toca.
+    // El AIP no cambia la rampa: la diferencia con la edición del usuario se lista
+    // igualmente como conflicto y se puede aceptar o rechazar.
     const sinCambio = calcularRevisionAip('LEPA', actuales, [aip('02')], [previo]);
-    assert.equal(hayCambios(sinCambio), false);
-    assert.deepEqual(sinCambio.modificados, []);
+    assert.equal(hayCambios(sinCambio), true);
+    const cambiosSin = sinCambio.modificados[0]?.cambios ?? [];
+    assert.deepEqual(
+      cambiosSin.map((cambio) => [cambio.campo, cambio.actual, cambio.nuevo, cambio.conflicto]),
+      [['rampa', 'EDITADA', 'R3', true]],
+    );
+
+    // Si se rechaza el cambio, el stand conserva su valor; si se acepta, toma el del AIP.
+    const rechazado = aplicarSeleccionRevisionAip(
+      actuales,
+      [aip('02')],
+      { campos: [], altas: [], bajas: [] },
+      id,
+    );
+    assert.equal(rechazado.stands[0]?.rampa, 'EDITADA');
+    const aceptado = aplicarSeleccionRevisionAip(
+      actuales,
+      [aip('02')],
+      { campos: [{ id: actuales[0]!.id, campos: ['rampa'] }], altas: [], bajas: [] },
+      id,
+    );
+    assert.equal(aceptado.stands[0]?.rampa, 'R3');
   });
 
   it('sin AIP anterior propone los campos por defecto y un stand de GRPlugin no es conflicto', () => {

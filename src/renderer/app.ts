@@ -1477,7 +1477,7 @@ class Aplicacion {
     }
     // 'revision-pendiente': con revisión se abre el diálogo; sin ella (0 stands) solo se avisa.
     if (resultado.revision !== undefined && resultado.idRevision !== undefined) {
-      this.abrirRevisionAip(resultado.idRevision, resultado.revision);
+      void this.abrirRevisionAip(resultado.idRevision, resultado.revision);
       return;
     }
     this.toasts.mostrar(mensaje, 'aviso', 6500);
@@ -1485,17 +1485,27 @@ class Aplicacion {
 
   // --- Revisión de cambios del AIP (Fase 3.5) -------------------------------
 
-  private abrirRevisionAip(idRevision: string, revision: RevisionAip): void {
-    this.dialogoRevision.abrir(revision, {
-      alAplicar: (seleccion) => {
-        void this.aplicarRevisionAip(idRevision, seleccion);
+  private async abrirRevisionAip(idRevision: string, revision: RevisionAip): Promise<void> {
+    let db: AircraftDatabase | null = null;
+    try {
+      db = await window.standdeck.aircraftDb.get();
+    } catch {
+      db = null;
+    }
+    this.dialogoRevision.abrir(
+      revision,
+      {
+        alAplicar: (seleccion) => {
+          void this.aplicarRevisionAip(idRevision, seleccion);
+        },
+        alCancelar: () => {
+          void this.descartarRevisionAip(idRevision);
+        },
+        alSeleccionarEnMapa: (designador, alElegir, alCancelar) =>
+          this.iniciarSeleccionMapaParaRevision(designador, alElegir, alCancelar),
       },
-      alCancelar: () => {
-        void this.descartarRevisionAip(idRevision);
-      },
-      alSeleccionarEnMapa: (designador, alElegir, alCancelar) =>
-        this.iniciarSeleccionMapaParaRevision(designador, alElegir, alCancelar),
-    });
+      db,
+    );
   }
 
   private async aplicarRevisionAip(idRevision: string, seleccion: SeleccionRevisionAip): Promise<void> {

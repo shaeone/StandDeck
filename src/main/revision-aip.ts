@@ -110,7 +110,7 @@ function aplicarEdicionCampo(
         const normalizado = normalizarMaxAcft(texto, db);
         if (normalizado.valor === '') {
           throw new Error(
-            `Máx. aeronave del stand ${designador} no válido: «${texto}». Escribe un código ICAO o una medida en metros.`,
+            `Máx. aeronave del stand ${designador} no válido: «${texto}». Escribe un código ICAO de la base de aeronaves o una medida en metros.`,
           );
         }
         editado.maxAcft = normalizado.valor;
@@ -179,7 +179,7 @@ function aplicarEdicionAlta(
       const normalizado = normalizarMaxAcft(texto, db);
       if (normalizado.valor === '') {
         throw new Error(
-          `Máx. aeronave del stand ${designador} no válido: «${texto}». Escribe un código ICAO o una medida en metros.`,
+          `Máx. aeronave del stand ${designador} no válido: «${texto}». Escribe un código ICAO de la base de aeronaves o una medida en metros.`,
         );
       }
       maxAcft = normalizado.valor;

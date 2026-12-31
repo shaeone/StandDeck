@@ -85,9 +85,11 @@ function aipPorDefecto(stand: DatosAip): DatosAip {
 }
 
 // Compara el AIP nuevo con los stands actuales y el último AIP guardado.
-// - Modificados: campos AIP de un stand existente que difieren del AIP nuevo.
-//   Sin conflicto si el valor actual coincide con el AIP anterior (o con el valor por
-//   defecto del AIP cuando no hay AIP anterior). Si el usuario lo editó, es conflicto.
+// - Modificados: todos los campos AIP de un stand existente que difieren del AIP
+//   nuevo, aunque el AIP no los haya cambiado (ediciones manuales o automáticas
+//   anteriores). Sin conflicto si el valor actual coincide con el AIP anterior (o
+//   con el valor por defecto del AIP cuando no hay AIP anterior). Si no coincide,
+//   es conflicto y la casilla llega desmarcada para poder aceptar o rechazar.
 // - Altas: están en el AIP nuevo y no en el estado. Si ya existieron antes
 //   (eliminados en la app), se marcan en altasPreviamenteEliminadas para
 //   ofrecerlos de nuevo sin marcar por defecto.
@@ -164,9 +166,8 @@ export function calcularRevisionAip(
         });
         continue;
       }
-      // Con AIP anterior solo se listan campos que el AIP ha cambiado: si el AIP
-      // mantiene el valor, una diferencia es una edición del usuario y no se toca.
-      if (previo !== null && iguales(previo, nuevo, campo)) continue;
+      // Se listan todas las diferencias entre el valor actual y el AIP nuevo,
+      // aunque el AIP no haya cambiado el campo respecto al AIP anterior.
       if (iguales(stand, nuevo, campo)) continue;
       // Un stand que solo venía de GRPlugin no tiene ediciones de usuario que
       // proteger: el AIP prevalece y la casilla llega marcada.
