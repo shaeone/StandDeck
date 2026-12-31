@@ -78,6 +78,7 @@
             <span id="aircraft-db-estado-texto" class="barra-herramientas__texto">Cargando…</span>
             <span id="aircraft-db-estado-insignia" class="insignia insignia--vacio" title="Estado de la base de datos de aeronaves">Comprobando…</span>
           </div>
+          <button type="button" id="boton-consultar-aircraft-db" class="boton boton--secundario boton--compacto barra-herramientas__boton" title="Consulta la base de aeronaves: busca por código ICAO o por nombre, muestra todos los datos y permite editar o eliminar una aeronave">Consultar base…</button>
           <button type="button" id="boton-actualizar-aircraft-db" class="boton boton--secundario boton--compacto barra-herramientas__boton" title="Fuerza la descarga y actualización de la base de datos FAA de aeronaves">
             <span id="aircraft-db-boton-spinner" class="aircraft-db-spinner barra-herramientas__spinner" aria-hidden="true" hidden></span>
             <span id="aircraft-db-boton-texto">Actualizar base de aeronaves</span>
@@ -98,6 +99,14 @@
             <select id="filtro-maxacft"></select>
           </label>
           <label>
+            <span>CODE mínimo</span>
+            <select id="filtro-code-min" title="Filtra por el valor exacto de CODE mínimo"></select>
+          </label>
+          <label>
+            <span>CODE máximo</span>
+            <select id="filtro-code-max" title="Filtra por el valor exacto de CODE máximo"></select>
+          </label>
+          <label>
             <span>Salida</span>
             <select id="filtro-salida"></select>
           </label>
@@ -105,18 +114,10 @@
             <span>Schengen</span>
             <select id="filtro-schengen" title="Filtra por la restricción Schengen del stand"></select>
           </label>
-          <label>
-            <span>Admite WTC</span>
-            <select id="filtro-wtc" title="Muestra los stands que permiten esa categoría WTC (WTC vacío = todas)"></select>
-          </label>
-          <label>
-            <span>Admite USE</span>
-            <select id="filtro-use" title="Muestra los stands que permiten esa categoría USE (USE vacío = todas)"></select>
-          </label>
-          <label>
-            <span>Prioridad</span>
-            <select id="filtro-prioridad" title="Filtra por el valor exacto de PRIORITY"></select>
-          </label>
+          <div class="filtros-grupo filtros-grupo--prioridad" role="group" aria-label="Filtro por prioridad">
+            <span class="filtros-grupo__titulo" title="Muestra los stands con el valor exacto de PRIORITY marcado">Prioridad</span>
+            <div id="filtro-prioridad" class="filtros-letras"></div>
+          </div>
           <label>
             <span>CALLSIGN</span>
             <input type="search" id="filtro-callsign" placeholder="Texto, * y comas…" autocomplete="off" spellcheck="false" title="Muestra los stands cuya lista CALLSIGN coincide con el texto o patrón (sin distinguir mayúsculas). Usa * como comodín (*A termina en A, AE* empieza por AE, AE** exige dos caracteres más) y separa alternativas con comas (AEA,VLG)" />
@@ -125,6 +126,20 @@
             <span>NOTADEP</span>
             <input type="search" id="filtro-notadep" placeholder="Texto, * y comas…" autocomplete="off" spellcheck="false" title="Muestra los stands cuya lista NOTADEP coincide con el texto o patrón (sin distinguir mayúsculas). Usa * como comodín y separa alternativas con comas (LE,EG)" />
           </label>
+          <div class="filtros-grupos-letras">
+            <div class="filtros-grupo" role="group" aria-label="Filtro por USE">
+              <span class="filtros-grupo__titulo" title="Muestra los stands que tienen asignada alguna de las letras marcadas de USE">USE</span>
+              <div id="filtro-use" class="filtros-letras"></div>
+            </div>
+            <div class="filtros-grupo" role="group" aria-label="Filtro por WTC">
+              <span class="filtros-grupo__titulo" title="Muestra los stands que tienen asignada alguna de las letras marcadas de WTC">WTC</span>
+              <div id="filtro-wtc" class="filtros-letras"></div>
+            </div>
+            <div class="filtros-grupo" role="group" aria-label="Filtro por ENGINE TYPE">
+              <span class="filtros-grupo__titulo" title="Muestra los stands que tienen asignado alguno de los tipos de motor marcados (ENGINETYPE)">ENGINE TYPE</span>
+              <div id="filtro-enginetype" class="filtros-letras"></div>
+            </div>
+          </div>
           <button type="button" id="filtro-limpiar" class="boton boton--texto">Limpiar</button>
         </div>
 
@@ -140,6 +155,7 @@
           />
           <span id="lista-contador" class="lista-contador"></span>
           <span class="lista-cabecera__acciones">
+            <button type="button" id="boton-anadir-stand" class="boton boton--secundario boton--compacto" disabled title="Añade un stand nuevo a mano; la posición es opcional (si falta, sale un aviso)">＋ Añadir stand</button>
             <button type="button" id="boton-seleccionar-visibles" class="boton boton--secundario boton--compacto" disabled title="Selecciona todos los stands visibles con los filtros actuales">Seleccionar visibles</button>
             <button type="button" id="boton-geometria" class="boton boton--secundario boton--compacto" disabled title="Edita en el mapa la posición, el radio o el polígono COORD del stand seleccionado">Geometría</button>
             <button type="button" id="boton-editar-seleccion" class="boton boton--secundario boton--compacto" disabled title="Abre la edición masiva de los stands seleccionados (Ctrl/Clic o Mayús+Clic en la lista, Mayús+Clic en el mapa, o botón derecho sobre un seleccionado)">Editar selección</button>
@@ -206,6 +222,10 @@
 
       <section class="panel-mapa" aria-label="Mapa de stands">
         <div id="mapa" class="mapa"></div>
+        <div id="seleccion-posicion-controles" class="seleccion-posicion-controles" hidden>
+          <span>Haz clic en el mapa para asignar la posición de <strong id="seleccion-posicion-stand"></strong>.</span>
+          <button type="button" id="seleccion-posicion-cancelar" class="boton boton--secundario boton--compacto">Cancelar</button>
+        </div>
         <div id="geometria-controles" class="geometria-controles" hidden>
           <div class="geometria-controles__cabecera">
             <strong>Geometría de <span id="geometria-stand"></span></strong>
@@ -230,6 +250,9 @@
           <div class="leyenda__cabecera">
             <span id="leyenda-titulo" class="leyenda__titulo">Salida</span>
             <div class="leyenda__selectores">
+              <label class="leyenda__checkbox" title="Agrupa los stands visibles con los mismos indicativos CALLSIGN: colorea cada grupo, dibuja un polígono azul discontinuo alrededor de los stands más cercanos y muestra los indicativos comunes en la esquina inferior derecha">
+                <input type="checkbox" id="mapa-agrupar-indicativos" /> Indicativos
+              </label>
               <select id="selector-tema-mapa" title="Elige qué campo colorea los marcadores; automático sigue el filtro activo"></select>
               <select id="selector-tipo-mapa" title="Tipo de mapa: OpenStreetMap, Google Maps o Satélite"></select>
               <details id="selector-capas-osm" class="capas-osm" hidden>
@@ -506,6 +529,7 @@
         <div id="historial-lista" class="historial-lista"></div>
         <p id="historial-error" class="dialogo__error" role="alert" hidden></p>
         <div class="dialogo__acciones">
+          <button type="button" id="historial-eliminar" class="boton boton--peligro" title="Borra las copias y los movimientos del historial sin cambiar los stands actuales">Eliminar historial</button>
           <button type="button" id="historial-deshacer" class="boton boton--secundario">Deshacer último cambio</button>
           <button type="button" id="historial-cerrar" class="boton boton--primario">Cerrar</button>
         </div>
@@ -544,6 +568,177 @@
           <button type="submit" id="restaurar-aceptar" class="boton boton--primario">Restaurar</button>
         </div>
       </form>
+    </dialog>
+
+    <dialog id="dialogo-consulta-aeronaves" class="dialogo dialogo--consulta" aria-labelledby="consulta-aeronaves-titulo">
+      <div class="dialogo__formulario">
+        <h2 id="consulta-aeronaves-titulo" class="dialogo__titulo">Consulta de la base de aeronaves</h2>
+        <p class="dialogo__texto">
+          Busca por código ICAO o por nombre (fabricante y modelo), igual que en «Máx. aeronave». Selecciona una
+          aeronave para ver todos sus datos.
+        </p>
+        <p class="dialogo__pista">
+          La base vive en un solo archivo JSON y «Exportar base…» guarda ese archivo completo. Al actualizar desde la
+          FAA, los códigos nuevos se añaden, los datos distintos de códigos existentes se revisan y los códigos
+          eliminados se conservan. Si aportas el archivo al proyecto, sus datos nuevos o corregidos se añaden en
+          <code>src/shared/aeronaves-especiales.ts</code>.
+        </p>
+        <div id="consulta-aeronaves-revisiones" class="consulta-aeronaves__revisiones" hidden>
+          <p id="consulta-aeronaves-revisiones-texto" class="consulta-aeronaves__revisiones-texto" role="status"></p>
+          <button type="button" id="consulta-aeronaves-revisar" class="boton boton--secundario boton--compacto">
+            Revisar datos FAA…
+          </button>
+        </div>
+        <div class="consulta-aeronaves__buscador">
+          <label class="campo" for="consulta-aeronaves-buscar">
+            <span>Buscar por ICAO o nombre</span>
+            <input
+              type="search"
+              id="consulta-aeronaves-buscar"
+              placeholder="p. ej. A320, Boeing 737 o Canadair"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </label>
+          <span id="consulta-aeronaves-contador" class="consulta-aeronaves__contador" aria-live="polite"></span>
+        </div>
+        <div class="consulta-aeronaves">
+          <div id="consulta-aeronaves-lista" class="consulta-aeronaves__lista" aria-label="Resultados"></div>
+          <div class="consulta-aeronaves__detalle">
+            <p id="consulta-aeronaves-vacio" class="dialogo__texto">
+              Selecciona una aeronave de la lista para ver todos sus datos.
+            </p>
+            <div id="consulta-aeronaves-ficha" hidden>
+              <div class="consulta-aeronaves__ficha-cabecera">
+                <div class="consulta-aeronaves__ficha-titulo">
+                  <strong id="consulta-aeronaves-ficha-icao"></strong>
+                  <span id="consulta-aeronaves-ficha-nombre"></span>
+                </div>
+                <div class="consulta-aeronaves__ficha-acciones">
+                  <button
+                    type="button"
+                    id="consulta-aeronaves-editar"
+                    class="boton boton--secundario boton--compacto"
+                    title="Edita los datos de la aeronave seleccionada"
+                  >
+                    Editar
+                  </button>
+                  <button
+                    type="button"
+                    id="consulta-aeronaves-eliminar"
+                    class="boton boton--peligro boton--compacto"
+                    title="Elimina la aeronave seleccionada de la base de datos"
+                  >
+                    Eliminar
+                  </button>
+                </div>
+              </div>
+              <p id="consulta-aeronaves-ficha-revision" class="consulta-aeronaves__ficha-revision" hidden>
+                La FAA tiene datos distintos para esta aeronave. Usa «Revisar datos FAA…».
+              </p>
+              <dl id="consulta-aeronaves-datos" class="consulta-aeronaves__datos"></dl>
+            </div>
+          </div>
+        </div>
+        <p id="consulta-aeronaves-error" class="dialogo__error" role="alert" hidden></p>
+        <div class="dialogo__acciones">
+          <button
+            type="button"
+            id="consulta-aeronaves-exportar"
+            class="boton boton--secundario"
+            title="Guarda un archivo JSON con toda la base de aeronaves actual (FAA, suplemento y cambios locales)"
+            disabled
+          >
+            Exportar base…
+          </button>
+          <button type="button" id="consulta-aeronaves-cerrar" class="boton boton--primario">Cerrar</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="dialogo-editar-aeronave" class="dialogo dialogo--ancho" aria-labelledby="editar-aeronave-titulo">
+      <form id="form-editar-aeronave" class="dialogo__formulario" novalidate>
+        <h2 id="editar-aeronave-titulo" class="dialogo__titulo">Editar aeronave</h2>
+        <p id="editar-aeronave-subtitulo" class="dialogo__texto"></p>
+        <div class="consulta-aeronaves__rejilla">
+          <label class="campo" for="editar-aeronave-fabricante">
+            <span>Fabricante</span>
+            <input id="editar-aeronave-fabricante" type="text" maxlength="120" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="campo" for="editar-aeronave-modelo">
+            <span>Modelo</span>
+            <input id="editar-aeronave-modelo" type="text" maxlength="120" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="campo" for="editar-aeronave-envergadura">
+            <span>Envergadura sin winglets (m)</span>
+            <input id="editar-aeronave-envergadura" type="number" min="0" step="0.01" />
+          </label>
+          <label class="campo" for="editar-aeronave-envergadura-winglets">
+            <span>Envergadura con winglets (m)</span>
+            <input id="editar-aeronave-envergadura-winglets" type="number" min="0" step="0.01" />
+          </label>
+          <label class="campo" for="editar-aeronave-longitud">
+            <span>Longitud (m)</span>
+            <input id="editar-aeronave-longitud" type="number" min="0" step="0.01" />
+          </label>
+          <label class="campo" for="editar-aeronave-altura">
+            <span>Altura de cola (m)</span>
+            <input id="editar-aeronave-altura" type="number" min="0" step="0.01" />
+          </label>
+          <label class="campo" for="editar-aeronave-wtc-icao">
+            <span>WTC ICAO</span>
+            <select id="editar-aeronave-wtc-icao">
+              <option value="">Sin dato</option>
+              <option value="L">L</option>
+              <option value="M">M</option>
+              <option value="H">H</option>
+              <option value="J">J</option>
+            </select>
+          </label>
+          <label class="campo" for="editar-aeronave-wtc-faa">
+            <span>WTC FAA</span>
+            <input id="editar-aeronave-wtc-faa" type="text" maxlength="40" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="campo" for="editar-aeronave-mtow">
+            <span>MTOW (kg)</span>
+            <input id="editar-aeronave-mtow" type="number" min="0" step="1" />
+          </label>
+          <label class="campo" for="editar-aeronave-velocidad">
+            <span>Velocidad de aproximación (kt)</span>
+            <input id="editar-aeronave-velocidad" type="number" min="0" step="0.1" />
+          </label>
+        </div>
+        <p class="dialogo__pista">
+          El código ICAO y la versión de origen no se cambian. Deja un campo vacío para guardarlo como «sin dato».
+        </p>
+        <p id="editar-aeronave-error" class="dialogo__error" role="alert" hidden></p>
+        <div class="dialogo__acciones">
+          <button type="button" id="editar-aeronave-cancelar" class="boton boton--secundario">Cancelar</button>
+          <button type="submit" id="editar-aeronave-guardar" class="boton boton--primario">Guardar cambios</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="dialogo-revisar-aeronave" class="dialogo dialogo--ancho" aria-labelledby="revisar-aeronave-titulo">
+      <div class="dialogo__formulario">
+        <h2 id="revisar-aeronave-titulo" class="dialogo__titulo">Revisar datos de la FAA</h2>
+        <p id="revisar-aeronave-subtitulo" class="dialogo__texto"></p>
+        <p class="dialogo__pista">
+          La base del programa no cambia hasta que elijas. «Aplicar datos FAA» guarda los datos de la FAA;
+          «Descartar datos FAA» conserva los datos actuales.
+        </p>
+        <dl id="revisar-aeronave-cambios" class="revisar-aeronave__cambios"></dl>
+        <p id="revisar-aeronave-error" class="dialogo__error" role="alert" hidden></p>
+        <div class="dialogo__acciones">
+          <button type="button" id="revisar-aeronave-cerrar" class="boton boton--secundario">Cerrar</button>
+          <button type="button" id="revisar-aeronave-descartar" class="boton boton--secundario">
+            Descartar datos FAA
+          </button>
+          <button type="button" id="revisar-aeronave-aplicar" class="boton boton--primario">
+            Aplicar datos FAA
+          </button>
+        </div>
+      </div>
     </dialog>
 
     <dialog id="dialogo-aircraft-db" class="dialogo dialogo--estrecho" aria-labelledby="aircraft-db-titulo">

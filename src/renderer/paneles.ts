@@ -43,8 +43,10 @@ export class DialogoHistorial {
   private readonly movimientosVacio: HTMLElement;
   private readonly error: HTMLElement;
   private readonly botonDeshacer: HTMLButtonElement;
+  private readonly botonEliminar: HTMLButtonElement;
   private alRestaurar: ((id: string) => Promise<string | null>) | null = null;
   private alDeshacer: (() => Promise<string | null>) | null = null;
+  private alEliminar: (() => Promise<string | null>) | null = null;
   private ocupado = false;
 
   constructor(dialogo: HTMLDialogElement) {
@@ -55,6 +57,7 @@ export class DialogoHistorial {
     this.movimientosVacio = obtenerElemento(dialogo, '#historial-movimientos-vacio');
     this.error = obtenerElemento(dialogo, '#historial-error');
     this.botonDeshacer = obtenerElemento<HTMLButtonElement>(dialogo, '#historial-deshacer');
+    this.botonEliminar = obtenerElemento<HTMLButtonElement>(dialogo, '#historial-eliminar');
     obtenerElemento<HTMLButtonElement>(dialogo, '#historial-cerrar').addEventListener('click', () =>
       this.dialogo.close(),
     );
@@ -68,9 +71,13 @@ export class DialogoHistorial {
     this.botonDeshacer.addEventListener('click', () => {
       void this.ejecutar(() => this.alDeshacer?.() ?? Promise.resolve('Historial no disponible'));
     });
+    this.botonEliminar.addEventListener('click', () => {
+      void this.ejecutar(() => this.alEliminar?.() ?? Promise.resolve('Historial no disponible'));
+    });
     this.dialogo.addEventListener('close', () => {
       this.alRestaurar = null;
       this.alDeshacer = null;
+      this.alEliminar = null;
     });
   }
 
@@ -80,9 +87,11 @@ export class DialogoHistorial {
     movimientos: readonly MovimientoHistorial[],
     alRestaurar: (id: string) => Promise<string | null>,
     alDeshacer: () => Promise<string | null>,
+    alEliminar: () => Promise<string | null>,
   ): void {
     this.alRestaurar = alRestaurar;
     this.alDeshacer = alDeshacer;
+    this.alEliminar = alEliminar;
     this.mostrarError(null);
     this.dialogo.dataset['icao'] = icao;
     this.actualizar(entradas, movimientos);
@@ -98,6 +107,7 @@ export class DialogoHistorial {
     movimientos: readonly MovimientoHistorial[] = [],
   ): void {
     this.botonDeshacer.disabled = this.ocupado || entradas.length === 0;
+    this.botonEliminar.disabled = this.ocupado || (entradas.length === 0 && movimientos.length === 0);
     this.vacio.hidden = entradas.length > 0;
     this.lista.innerHTML = entradas
       .map(
@@ -140,6 +150,7 @@ export class DialogoHistorial {
     this.ocupado = true;
     this.mostrarError(null);
     this.botonDeshacer.disabled = true;
+    this.botonEliminar.disabled = true;
     for (const boton of this.lista.querySelectorAll<HTMLButtonElement>('button[data-id]')) {
       boton.disabled = true;
     }
@@ -154,6 +165,8 @@ export class DialogoHistorial {
         boton.disabled = false;
       }
       this.botonDeshacer.disabled = this.lista.children.length === 0;
+      this.botonEliminar.disabled =
+        this.lista.children.length === 0 && this.movimientos.children.length === 0;
     }
   }
 }

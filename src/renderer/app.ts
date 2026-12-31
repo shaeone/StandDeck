@@ -20,14 +20,21 @@ import type {
 } from '../shared/types';
 import {
   CATEGORIAS_WTC,
+  ETIQUETA_MOTOR,
   ETIQUETA_SALIDA,
+  ETIQUETA_USO,
+  ETIQUETA_WTC,
   PRIORIDAD_MAXIMA,
   PRIORIDAD_MINIMA,
   RESTRICCIONES_SCHENGEN,
   SALIDAS,
+  TIPOS_MOTOR,
   USOS,
+  crearStandNuevo,
 } from '../shared/defaults';
+import type { AircraftDatabase } from '../shared/aircraft-db';
 import { FILTROS_VACIOS, filtrarStands, type Filtros } from '../shared/filtros';
+import { tieneCoordenadas } from '../shared/coords';
 import { buscarAeropuerto } from '../shared/aeropuertos';
 import {
   CAPAS_OSM,
@@ -44,7 +51,7 @@ import {
   tieneOriginal,
   type FuenteOriginal,
 } from '../shared/originales';
-import { analizarSalud } from '../shared/salud';
+import { analizarSalud, type ProblemaSalud } from '../shared/salud';
 import {
   crearLeyendaTema,
   ETIQUETA_TEMA_MAPA,
@@ -52,6 +59,11 @@ import {
   type SeleccionTemaMapa,
   type TemaMapa,
 } from '../shared/tema-mapa';
+import {
+  crearGruposIndicativos,
+  idsDeStandsConIndicativos,
+  type GrupoIndicativos,
+} from '../shared/grupos-indicativos';
 import {
   aplicarEdicionMasiva,
   CAMPOS_EDICION_MASIVA,
@@ -80,11 +92,13 @@ import { EditorStand } from './editor';
 import { DialogoEdicionMasiva } from './masiva';
 import { PopupActualizacionAircraftDb } from './aircraft-db-update-popup';
 import { BarraAeronaves } from './barra-aeronaves';
+import { DialogoConsultaAeronaves } from './consulta-aeronaves';
 import {
   DialogoHistorial,
   DialogoRestaurarOriginales,
   DialogoSalud,
 } from './paneles';
+import { opcionesDeLetras, opcionesDePrioridad, type OpcionCirculo } from './campos-opciones';
 import { escaparHtml, mensajeDeError } from './util';
 
 const MAX_AVISOS_EN_PANEL = 60;
@@ -107,8 +121,19 @@ const ETIQUETA_FILTRO_SCHENGEN: Record<RestriccionSchengen, string> = {
   'non-schengen': 'No Schengen',
 };
 
-function textoPrioridadFiltro(valor: number): string {
-  return valor > 0 ? `+${valor}` : String(valor);
+function generarIdStand(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return `stand-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+// Filtro de letras marcables: cada círculo es una casilla de USE, WTC o ENGINE TYPE.
+function htmlFiltroLetras(opciones: readonly OpcionCirculo[]): string {
+  return opciones
+    .map(
+      (opcion) =>
+        `<label class="filtro-letra" title="${escaparHtml(opcion.titulo)}"><input type="checkbox" value="${escaparHtml(opcion.valor)}" aria-label="${escaparHtml(opcion.titulo)}" /><span class="filtro-letra__circulo">${escaparHtml(opcion.texto)}</span></label>`,
+    )
+    .join('');
 }
 
 interface Estado {
@@ -123,10 +148,12 @@ interface Estado {
   filtros: Filtros;
   orden: Orden;
   temaMapa: SeleccionTemaMapa;
+  agruparIndicativos: boolean;
   urlsAip: string[];
   historial: EntradaHistorial[];
   movimientos: MovimientoHistorial[];
   modoGeometriaId: string | null;
+  modoPosicionId: string | null;
 }
 
 const ORDEN_INICIAL: Orden = { campo: 'designador', direccion: 'asc' };
@@ -223,17 +250,21 @@ class Aplicacion {
   private readonly dialogoRestaurar: DialogoRestaurarOriginales;
   private readonly popupAircraftDb: PopupActualizacionAircraftDb;
   private readonly barraAeronaves: BarraAeronaves;
+  private readonly dialogoConsultaAeronaves: DialogoConsultaAeronaves;
   private readonly selectorAeropuerto: HTMLSelectElement;
   private readonly botonAnadirAeropuerto: HTMLButtonElement;
   private readonly botonEditarNombreAeropuerto: HTMLButtonElement;
   private readonly insignia: HTMLElement;
   private readonly filtroRampa: HTMLSelectElement;
   private readonly filtroMaxAcft: HTMLSelectElement;
+  private readonly filtroCodeMin: HTMLSelectElement;
+  private readonly filtroCodeMax: HTMLSelectElement;
   private readonly filtroSalida: HTMLSelectElement;
   private readonly filtroSchengen: HTMLSelectElement;
-  private readonly filtroWtc: HTMLSelectElement;
-  private readonly filtroUse: HTMLSelectElement;
-  private readonly filtroPrioridad: HTMLSelectElement;
+  private readonly filtroWtc: HTMLDivElement;
+  private readonly filtroUse: HTMLDivElement;
+  private readonly filtroEnginetype: HTMLDivElement;
+  private readonly filtroPrioridad: HTMLDivElement;
   private readonly filtroCallsign: HTMLInputElement;
   private readonly filtroNotAdep: HTMLInputElement;
   private readonly botonLimpiar: HTMLButtonElement;
@@ -251,6 +282,7 @@ class Aplicacion {
   private readonly botonModoMasivo: HTMLButtonElement;
   private readonly botonEditarSeleccion: HTMLButtonElement;
   private readonly botonSeleccionarVisibles: HTMLButtonElement;
+  private readonly botonAnadirStand: HTMLButtonElement;
   private readonly botonGeometria: HTMLButtonElement;
   private readonly botonRecargarAip: HTMLButtonElement;
   private readonly botonSalud: HTMLButtonElement;
@@ -261,6 +293,7 @@ class Aplicacion {
   private readonly botonCambiarCarpetaExportacion: HTMLButtonElement;
   private readonly buscadorDesignador: HTMLInputElement;
   private readonly selectorTemaMapa: HTMLSelectElement;
+  private readonly checkboxAgruparIndicativos: HTMLInputElement;
   private readonly selectorTipoMapa: HTMLSelectElement;
   private readonly selectorCapasOsm: HTMLDetailsElement;
   private readonly capasOsmResumen: HTMLElement;
@@ -273,6 +306,8 @@ class Aplicacion {
   private readonly geometriaRadio: HTMLInputElement;
   private readonly geometriaDibujar: HTMLButtonElement;
   private readonly geometriaCirculo: HTMLButtonElement;
+  private readonly seleccionPosicionControles: HTMLElement;
+  private readonly seleccionPosicionStand: HTMLElement;
   private readonly contenido: HTMLElement;
   private readonly panelLista: HTMLElement;
   private readonly divisorPaneles: HTMLElement;
@@ -285,9 +320,14 @@ class Aplicacion {
   private datosOsm: readonly ElementoOsmCapa[] = [];
   private datosOsmClave = '';
   private capaOsmCargando = '';
+  private seleccionRevisionMapa: {
+    alElegir: (lat: number, lon: number) => void;
+    alCancelar: () => void;
+  } | null = null;
   private tokenCapasOsm = 0;
   private arrastrandoDivisor = false;
   private ultimaListaVisible: Stand[] = [];
+  private gruposMapa: GrupoIndicativos[] = [];
   private configuracion: Configuracion = {
     carpetaExportacion: null,
     carpetaGrPlugin: null,
@@ -307,10 +347,12 @@ class Aplicacion {
     filtros: { ...FILTROS_VACIOS },
     orden: { ...ORDEN_INICIAL },
     temaMapa: 'auto',
+    agruparIndicativos: false,
     urlsAip: [],
     historial: [],
     movimientos: [],
     modoGeometriaId: null,
+    modoPosicionId: null,
   };
 
   constructor() {
@@ -384,6 +426,21 @@ class Aplicacion {
         },
       },
     );
+    this.dialogoConsultaAeronaves = new DialogoConsultaAeronaves(
+      obtenerElemento<HTMLDialogElement>('#dialogo-consulta-aeronaves'),
+      obtenerElemento<HTMLDialogElement>('#dialogo-editar-aeronave'),
+      obtenerElemento<HTMLDialogElement>('#dialogo-revisar-aeronave'),
+      {
+        notificar: (mensaje, tipo) => this.toasts.mostrar(mensaje, tipo),
+        registrar: (mensaje, nivel) => {
+          if (nivel === 'error') this.registro.error(mensaje);
+          else if (nivel === 'aviso') this.registro.aviso(mensaje);
+          else this.registro.info(mensaje);
+        },
+        confirmar: (opciones) => this.dialogoConfirmacion.abrir(opciones),
+        alCambiar: () => void this.barraAeronaves.refrescar(),
+      },
+    );
 
     this.selectorAeropuerto = obtenerElemento<HTMLSelectElement>('#selector-aeropuerto');
     this.botonAnadirAeropuerto = obtenerElemento<HTMLButtonElement>('#boton-anadir-aeropuerto');
@@ -391,11 +448,14 @@ class Aplicacion {
     this.insignia = obtenerElemento('#insignia-estado');
     this.filtroRampa = obtenerElemento<HTMLSelectElement>('#filtro-rampa');
     this.filtroMaxAcft = obtenerElemento<HTMLSelectElement>('#filtro-maxacft');
+    this.filtroCodeMin = obtenerElemento<HTMLSelectElement>('#filtro-code-min');
+    this.filtroCodeMax = obtenerElemento<HTMLSelectElement>('#filtro-code-max');
     this.filtroSalida = obtenerElemento<HTMLSelectElement>('#filtro-salida');
     this.filtroSchengen = obtenerElemento<HTMLSelectElement>('#filtro-schengen');
-    this.filtroWtc = obtenerElemento<HTMLSelectElement>('#filtro-wtc');
-    this.filtroUse = obtenerElemento<HTMLSelectElement>('#filtro-use');
-    this.filtroPrioridad = obtenerElemento<HTMLSelectElement>('#filtro-prioridad');
+    this.filtroWtc = obtenerElemento<HTMLDivElement>('#filtro-wtc');
+    this.filtroUse = obtenerElemento<HTMLDivElement>('#filtro-use');
+    this.filtroEnginetype = obtenerElemento<HTMLDivElement>('#filtro-enginetype');
+    this.filtroPrioridad = obtenerElemento<HTMLDivElement>('#filtro-prioridad');
     this.filtroCallsign = obtenerElemento<HTMLInputElement>('#filtro-callsign');
     this.filtroNotAdep = obtenerElemento<HTMLInputElement>('#filtro-notadep');
     this.botonLimpiar = obtenerElemento<HTMLButtonElement>('#filtro-limpiar');
@@ -415,6 +475,7 @@ class Aplicacion {
     this.botonModoMasivo = obtenerElemento<HTMLButtonElement>('#boton-modo-masivo');
     this.botonEditarSeleccion = obtenerElemento<HTMLButtonElement>('#boton-editar-seleccion');
     this.botonSeleccionarVisibles = obtenerElemento<HTMLButtonElement>('#boton-seleccionar-visibles');
+    this.botonAnadirStand = obtenerElemento<HTMLButtonElement>('#boton-anadir-stand');
     this.botonGeometria = obtenerElemento<HTMLButtonElement>('#boton-geometria');
     this.botonRecargarAip = obtenerElemento<HTMLButtonElement>('#boton-recargar-aip');
     this.botonSalud = obtenerElemento<HTMLButtonElement>('#boton-salud');
@@ -427,6 +488,7 @@ class Aplicacion {
     );
     this.buscadorDesignador = obtenerElemento<HTMLInputElement>('#buscador-designador');
     this.selectorTemaMapa = obtenerElemento<HTMLSelectElement>('#selector-tema-mapa');
+    this.checkboxAgruparIndicativos = obtenerElemento<HTMLInputElement>('#mapa-agrupar-indicativos');
     this.selectorTipoMapa = obtenerElemento<HTMLSelectElement>('#selector-tipo-mapa');
     this.selectorCapasOsm = obtenerElemento<HTMLDetailsElement>('#selector-capas-osm');
     this.capasOsmResumen = obtenerElemento('#capas-osm-resumen');
@@ -439,6 +501,8 @@ class Aplicacion {
     this.geometriaRadio = obtenerElemento<HTMLInputElement>('#geometria-radio');
     this.geometriaDibujar = obtenerElemento<HTMLButtonElement>('#geometria-dibujar');
     this.geometriaCirculo = obtenerElemento<HTMLButtonElement>('#geometria-circulo');
+    this.seleccionPosicionControles = obtenerElemento('#seleccion-posicion-controles');
+    this.seleccionPosicionStand = obtenerElemento('#seleccion-posicion-stand');
     this.contenido = obtenerElemento<HTMLElement>('.contenido');
     this.panelLista = obtenerElemento<HTMLElement>('.panel-lista');
     this.divisorPaneles = obtenerElemento<HTMLElement>('#divisor-paneles');
@@ -454,6 +518,8 @@ class Aplicacion {
       {
         onSeleccion: (id, ctrlOMeta, shift) => this.seleccionar(id, 'lista', ctrlOMeta, shift),
         onOrdenar: (campo) => this.ordenarPor(campo),
+        onSeleccionarEnMapa: (id) => this.elegirPosicionEnMapa(id),
+        onAlternarActivo: (id) => void this.alternarActivoStand(id),
         onEditar: (id) => this.editarStand(id),
         onEliminar: (id) => void this.eliminarStand(id),
         onContextMenu: (id, evento) => this.abrirContextoStand(id, 'lista', evento),
@@ -467,6 +533,7 @@ class Aplicacion {
       onContextMenu: (id, evento) => this.abrirContextoStand(id, 'mapa', evento),
       onSeleccionRectangulo: (ids) => this.seleccionarRectangulo(ids),
       onEditarGeometria: (id) => this.editarGeometriaDesdeMapa(id),
+      onEditarGrupoIndicativos: (indicativos) => this.abrirEdicionMasivaGrupo(indicativos),
     });
 
     this.tipoMapa = this.leerTipoMapaGuardado();
@@ -578,6 +645,12 @@ class Aplicacion {
     this.filtroMaxAcft.addEventListener('change', () => {
       this.actualizarFiltros({ maxAcft: this.filtroMaxAcft.value });
     });
+    this.filtroCodeMin.addEventListener('change', () => {
+      this.actualizarFiltros({ codeMin: this.filtroCodeMin.value });
+    });
+    this.filtroCodeMax.addEventListener('change', () => {
+      this.actualizarFiltros({ codeMax: this.filtroCodeMax.value });
+    });
     this.filtroSalida.addEventListener('change', () => {
       const valor = this.filtroSalida.value;
       const salida: '' | Salida = SALIDAS.find((candidata) => candidata === valor) ?? '';
@@ -590,15 +663,31 @@ class Aplicacion {
       this.actualizarFiltros({ schengen });
     });
     this.filtroWtc.addEventListener('change', () => {
-      const valor = this.filtroWtc.value;
-      this.actualizarFiltros({ wtc: CATEGORIAS_WTC.includes(valor) ? valor : '' });
+      this.actualizarFiltros({ wtc: this.leerLetrasFiltro(this.filtroWtc, CATEGORIAS_WTC) });
     });
     this.filtroUse.addEventListener('change', () => {
-      const valor = this.filtroUse.value;
-      this.actualizarFiltros({ use: USOS.includes(valor) ? valor : '' });
+      this.actualizarFiltros({ use: this.leerLetrasFiltro(this.filtroUse, USOS) });
     });
-    this.filtroPrioridad.addEventListener('change', () => {
-      const valor = this.filtroPrioridad.value;
+    this.filtroEnginetype.addEventListener('change', () => {
+      this.actualizarFiltros({
+        engineType: this.leerLetrasFiltro(this.filtroEnginetype, TIPOS_MOTOR),
+      });
+    });
+    // Prioridad: un solo círculo marcado a la vez; volver a pulsarlo lo quita.
+    this.filtroPrioridad.addEventListener('change', (evento) => {
+      const objetivo = evento.target;
+      if (!(objetivo instanceof HTMLInputElement)) return;
+      if (objetivo.checked) {
+        for (const casilla of this.filtroPrioridad.querySelectorAll<HTMLInputElement>(
+          'input[type=checkbox]',
+        )) {
+          if (casilla !== objetivo) casilla.checked = false;
+        }
+      }
+      const marcada = this.filtroPrioridad.querySelector<HTMLInputElement>(
+        'input[type=checkbox]:checked',
+      );
+      const valor = marcada?.value ?? '';
       if (valor === '') {
         this.actualizarFiltros({ prioridad: '' });
         return;
@@ -619,6 +708,15 @@ class Aplicacion {
       const seleccion: SeleccionTemaMapa =
         valor in ETIQUETA_TEMA_MAPA ? (valor as SeleccionTemaMapa) : 'auto';
       this.estado.temaMapa = seleccion;
+      this.renderizar();
+    });
+    this.checkboxAgruparIndicativos.addEventListener('change', () => {
+      this.estado.agruparIndicativos = this.checkboxAgruparIndicativos.checked;
+      this.registro.info(
+        this.estado.agruparIndicativos
+          ? 'Mapa agrupado por indicativos comunes (CALLSIGN).'
+          : 'Mapa sin agrupar por indicativos.',
+      );
       this.renderizar();
     });
     this.selectorTipoMapa.addEventListener('change', () => {
@@ -677,6 +775,7 @@ class Aplicacion {
     this.botonHistorial.addEventListener('click', () => void this.abrirHistorial());
     this.botonDeshacer.addEventListener('click', () => void this.deshacerUltimoCambio());
     this.botonSeleccionarVisibles.addEventListener('click', () => this.seleccionarVisibles());
+    this.botonAnadirStand.addEventListener('click', () => this.anadirStand());
     this.botonGeometria.addEventListener('click', () => {
       if (this.estado.modoGeometriaId !== null) this.salirModoGeometria();
       else this.iniciarModoGeometria();
@@ -692,6 +791,19 @@ class Aplicacion {
     this.geometriaCirculo.addEventListener('click', () => this.mapa.usarCirculo());
     obtenerElemento('#geometria-cancelar').addEventListener('click', () => this.salirModoGeometria());
     obtenerElemento('#geometria-aplicar').addEventListener('click', () => void this.aplicarGeometria());
+    obtenerElemento('#seleccion-posicion-cancelar').addEventListener('click', () =>
+      this.cancelarSeleccionPosicion(),
+    );
+    document.addEventListener('keydown', (evento) => {
+      if (
+        evento.key !== 'Escape' ||
+        (this.estado.modoPosicionId === null && this.seleccionRevisionMapa === null)
+      ) {
+        return;
+      }
+      evento.preventDefault();
+      this.cancelarSeleccionPosicion();
+    });
     this.botonImportar.addEventListener('click', () => {
       void this.importarGrPlugin();
     });
@@ -707,6 +819,9 @@ class Aplicacion {
     this.botonAbrirCarpeta.addEventListener('click', () => {
       void this.abrirCarpetaDatos();
     });
+    obtenerElemento<HTMLButtonElement>('#boton-consultar-aircraft-db').addEventListener('click', () => {
+      void this.dialogoConsultaAeronaves.abrir();
+    });
     this.botonCambiarCarpetaExportacion.addEventListener('click', () => {
       void this.cambiarCarpetaExportacion();
     });
@@ -714,6 +829,18 @@ class Aplicacion {
     this.botonEliminarAeropuerto.addEventListener('click', () => this.eliminarAeropuerto());
     this.botonModoMasivo.addEventListener('click', () => this.alternarModoMasivo());
     this.botonEditarSeleccion.addEventListener('click', () => this.abrirEdicionMasiva());
+    // Clic en un grupo de indicativos de la leyenda: selecciona sus stands y abre la edición masiva.
+    this.leyendaItems.addEventListener('click', (evento) => {
+      const objetivo =
+        evento.target instanceof Element
+          ? evento.target.closest<HTMLButtonElement>('button[data-grupo-indicativos]')
+          : null;
+      if (objetivo === null) return;
+      const indice = Number(objetivo.dataset['grupoIndicativos']);
+      const grupo = Number.isInteger(indice) ? this.gruposMapa[indice] : undefined;
+      if (grupo === undefined) return;
+      this.abrirEdicionMasivaGrupo(grupo.indicativos);
+    });
 
     // Ctrl/Cmd+F lleva el foco al buscador rápido de designador.
     document.addEventListener('keydown', (evento) => {
@@ -1117,19 +1244,12 @@ class Aplicacion {
         texto: ETIQUETA_FILTRO_SCHENGEN[valor],
       })),
     ]);
-    rellenarSelect(this.filtroWtc, [
-      { valor: '', texto: 'Todas' },
-      ...CATEGORIAS_WTC.map((categoria) => ({ valor: categoria, texto: categoria })),
-    ]);
-    rellenarSelect(this.filtroUse, [
-      { valor: '', texto: 'Todas' },
-      ...USOS.map((uso) => ({ valor: uso, texto: uso })),
-    ]);
-    const prioridades: Array<{ valor: string; texto: string }> = [{ valor: '', texto: 'Todas' }];
-    for (let valor = PRIORIDAD_MINIMA; valor <= PRIORIDAD_MAXIMA; valor += 1) {
-      prioridades.push({ valor: String(valor), texto: textoPrioridadFiltro(valor) });
-    }
-    rellenarSelect(this.filtroPrioridad, prioridades);
+    this.filtroWtc.innerHTML = htmlFiltroLetras(opcionesDeLetras(CATEGORIAS_WTC, ETIQUETA_WTC));
+    this.filtroUse.innerHTML = htmlFiltroLetras(opcionesDeLetras(USOS, ETIQUETA_USO));
+    this.filtroEnginetype.innerHTML = htmlFiltroLetras(
+      opcionesDeLetras(TIPOS_MOTOR, ETIQUETA_MOTOR),
+    );
+    this.filtroPrioridad.innerHTML = htmlFiltroLetras(opcionesDePrioridad());
   }
 
   private rellenarFiltros(stands: readonly Stand[]): void {
@@ -1141,17 +1261,30 @@ class Aplicacion {
       { valor: '', texto: 'Todas' },
       ...valoresUnicos(stands, (stand) => stand.maxAcft).map((acft) => ({ valor: acft, texto: acft })),
     ]);
+    rellenarSelect(this.filtroCodeMin, [
+      { valor: '', texto: 'Todos' },
+      ...valoresUnicos(stands, (stand) => stand.codeMin).map((codigo) => ({
+        valor: codigo,
+        texto: codigo,
+      })),
+    ]);
+    rellenarSelect(this.filtroCodeMax, [
+      { valor: '', texto: 'Todos' },
+      ...valoresUnicos(stands, (stand) => stand.codeMax).map((codigo) => ({
+        valor: codigo,
+        texto: codigo,
+      })),
+    ]);
     this.filtroRampa.value = this.estado.filtros.rampa;
     this.filtroMaxAcft.value = this.estado.filtros.maxAcft;
+    this.filtroCodeMin.value = this.estado.filtros.codeMin;
+    this.filtroCodeMax.value = this.estado.filtros.codeMax;
     this.filtroSalida.value = this.estado.filtros.salida;
     this.filtroSchengen.value = this.estado.filtros.schengen;
-    this.filtroWtc.value = this.estado.filtros.wtc;
-    this.filtroUse.value = this.estado.filtros.use;
-    this.filtroPrioridad.value =
-      this.estado.filtros.prioridad === '' ? '' : String(this.estado.filtros.prioridad);
     this.filtroCallsign.value = this.estado.filtros.callsign;
     this.filtroNotAdep.value = this.estado.filtros.notAdep;
     this.buscadorDesignador.value = this.estado.filtros.designador;
+    this.sincronizarFiltrosLetras();
   }
 
   private async cargarAeropuerto(icao: string): Promise<void> {
@@ -1191,6 +1324,7 @@ class Aplicacion {
   // Vuelca los stands de un aeropuerto en el estado, el mapa, la lista y la insignia.
   private aplicarStands(icao: string, stands: Stand[]): void {
     const centro = buscarAeropuerto(icao);
+    this.cancelarSeleccionPosicion(true);
     if (this.estado.modoGeometriaId !== null) {
       this.mapa.salirGeometria();
       this.geometriaControles.hidden = true;
@@ -1208,10 +1342,12 @@ class Aplicacion {
       modoMasivo: false,
       filtros: { ...FILTROS_VACIOS },
       temaMapa: 'auto',
+      agruparIndicativos: false,
       urlsAip: [],
       historial: [],
       movimientos: [],
       modoGeometriaId: null,
+      modoPosicionId: null,
     };
     this.actualizarBotonModoMasivo();
     // El aeropuerto cambia: se descartan los datos OSM del anterior.
@@ -1304,12 +1440,12 @@ class Aplicacion {
     const noDescifrables = resultado.noDescifrables?.length ?? 0;
     const ajustesMaxAcft = resultado.maxAcftAjustes?.length ?? 0;
     const notasCarga: string[] = [];
-    if (diferenciasMedidas > 0) notasCarga.push(`${diferenciasMedidas} diferencias de medidas`);
+    if (diferenciasMedidas > 0) notasCarga.push(`${diferenciasMedidas} diferencias de medidas o CODE`);
     if (noDescifrables > 0) {
       notasCarga.push(
         noDescifrables === 1
-          ? '1 incompatibilidad no descifrable omitida'
-          : `${noDescifrables} incompatibilidades no descifrables omitidas`,
+          ? '1 texto condicional no descifrable omitido'
+          : `${noDescifrables} textos condicionales no descifrables omitidos`,
       );
     }
     if (ajustesMaxAcft > 0) {
@@ -1357,6 +1493,8 @@ class Aplicacion {
       alCancelar: () => {
         void this.descartarRevisionAip(idRevision);
       },
+      alSeleccionarEnMapa: (designador, alElegir, alCancelar) =>
+        this.iniciarSeleccionMapaParaRevision(designador, alElegir, alCancelar),
     });
   }
 
@@ -1605,6 +1743,42 @@ class Aplicacion {
     }
   }
 
+  // Activa o desactiva un stand: desactivado se ve en lista y mapa, pero no se
+  // exporta a GRPlugin.
+  private async alternarActivoStand(id: string): Promise<void> {
+    if (this.estado.cargando) return;
+    const { aeropuerto, stands } = this.estado;
+    const stand = stands.find((candidato) => candidato.id === id);
+    if (stand === undefined) return;
+    const nuevoActivo = stand.activo === false;
+    const actualizado: Stand = { ...stand, activo: nuevoActivo };
+    const nuevos = stands.map((candidato) => (candidato.id === id ? actualizado : candidato));
+    this.salirModoGeometria();
+    this.marcarCargando(true);
+    try {
+      await window.standdeck.guardarStands(
+        aeropuerto,
+        nuevos,
+        `${nuevoActivo ? 'Activar' : 'Desactivar'} stand ${stand.designador}`,
+      );
+      this.aplicarCambioEnStands(nuevos);
+      await this.refrescarHistorial();
+      const estado = nuevoActivo ? 'activado' : 'desactivado';
+      this.registro.info(
+        `Stand ${stand.designador} ${estado}${nuevoActivo ? '' : ' (no se exportará a GRPlugin)'}.`,
+      );
+      this.toasts.mostrar(`Stand ${stand.designador} ${estado}`, 'exito');
+    } catch (error) {
+      const mensaje = mensajeDeError(error);
+      this.registro.error(
+        `No se pudo ${nuevoActivo ? 'activar' : 'desactivar'} el stand ${stand.designador}: ${mensaje}`,
+      );
+      this.toasts.mostrar(`No se pudo cambiar el estado del stand: ${mensaje}`, 'error', 7000);
+    } finally {
+      this.marcarCargando(false);
+    }
+  }
+
   private eliminarAeropuerto(): void {
     if (this.estado.cargando || this.estado.aeropuerto === '') return;
     const { aeropuerto, stands } = this.estado;
@@ -1657,6 +1831,7 @@ class Aplicacion {
   // la edición masiva) sin mover la vista del mapa y conservando la selección
   // y el modo masivo si los stands siguen existiendo.
   private aplicarCambioEnStands(stands: Stand[]): void {
+    this.cancelarSeleccionPosicion(true);
     if (this.estado.modoGeometriaId !== null) {
       this.mapa.salirGeometria();
       this.geometriaControles.hidden = true;
@@ -1677,10 +1852,14 @@ class Aplicacion {
       anclaSeleccion !== null && seleccionadosNuevos.has(anclaSeleccion) ? anclaSeleccion : null;
     const rampas = valoresUnicos(stands, (stand) => stand.rampa);
     const maxAcft = valoresUnicos(stands, (stand) => stand.maxAcft);
+    const codigosMin = valoresUnicos(stands, (stand) => stand.codeMin);
+    const codigosMax = valoresUnicos(stands, (stand) => stand.codeMax);
     const filtrosNuevos: Filtros = {
       ...filtros,
       rampa: filtros.rampa !== '' && rampas.includes(filtros.rampa) ? filtros.rampa : '',
       maxAcft: filtros.maxAcft !== '' && maxAcft.includes(filtros.maxAcft) ? filtros.maxAcft : '',
+      codeMin: filtros.codeMin !== '' && codigosMin.includes(filtros.codeMin) ? filtros.codeMin : '',
+      codeMax: filtros.codeMax !== '' && codigosMax.includes(filtros.codeMax) ? filtros.codeMax : '',
     };
     this.estado = {
       ...this.estado,
@@ -1692,6 +1871,7 @@ class Aplicacion {
       modoMasivo: modoMasivoNuevo,
       filtros: filtrosNuevos,
       modoGeometriaId: null,
+      modoPosicionId: null,
     };
     this.mapa.cargar(stands, centro ? { lat: centro.lat, lon: centro.lon } : undefined);
     this.rellenarFiltros(stands);
@@ -1701,6 +1881,76 @@ class Aplicacion {
   }
 
   // --- Edición individual ---------------------------------------------------
+
+  // Abre el editor en blanco para dar de alta un stand nuevo a mano.
+  private anadirStand(): void {
+    if (this.estado.cargando) return;
+    const icao = this.estado.aeropuerto;
+    if (icao === '') {
+      this.toasts.mostrar('Selecciona un aeropuerto antes de añadir un stand', 'aviso', 4500);
+      return;
+    }
+    this.salirModoGeometria();
+    const nuevo = crearStandNuevo(icao, generarIdStand());
+    this.dialogoEditor.abrir(nuevo, {
+      icao,
+      esNuevo: true,
+      otrosDesignadores: this.estado.stands.map((stand) => stand.designador),
+      alGuardar: (editado) => this.guardarStandNuevo(editado),
+      alRegistrar: (mensaje) => this.registro.info(mensaje),
+    });
+  }
+
+  // Valida y guarda un stand nuevo; si no tiene coordenadas, avisa pero lo añade.
+  private async guardarStandNuevo(editado: Stand): Promise<void> {
+    if (this.estado.cargando) throw new Error('Hay otra operación en curso. Espera a que termine.');
+    const { aeropuerto, stands } = this.estado;
+    if (editado.icao !== aeropuerto) throw new Error(`El stand no pertenece a ${aeropuerto}.`);
+    if (stands.some((candidato) => candidato.id === editado.id)) {
+      throw new Error('Ya existe un stand con ese identificador.');
+    }
+    const errores = validarStand(
+      editado,
+      stands.map((candidato) => candidato.designador),
+    );
+    if (errores.length > 0) throw new Error(errores[0] ?? 'El stand no es válido.');
+    const nuevos = [...stands, editado];
+    this.salirModoGeometria();
+    this.marcarCargando(true);
+    try {
+      await window.standdeck.guardarStands(aeropuerto, nuevos, `Añadir stand ${editado.designador}`);
+      // Se limpian los filtros para que el stand nuevo quede visible en la lista.
+      this.estado.filtros = { ...FILTROS_VACIOS };
+      this.aplicarCambioEnStands(nuevos);
+      this.estado.seleccionadoId = editado.id;
+      this.estado.seleccionados = new Set([editado.id]);
+      this.estado.anclaSeleccion = editado.id;
+      this.renderizar();
+      await this.refrescarHistorial();
+      const sinCoordenadas = !tieneCoordenadas(editado);
+      this.registro.info(
+        `Stand ${editado.designador} añadido${sinCoordenadas ? ' sin coordenadas' : ''}.`,
+      );
+      if (sinCoordenadas) {
+        this.registro.aviso(
+          `El stand ${editado.designador} no tiene coordenadas: está en el listado, pero no se muestra en el mapa.`,
+        );
+        this.toasts.mostrar(
+          `Stand ${editado.designador} añadido sin coordenadas (aviso)`,
+          'aviso',
+          6500,
+        );
+      } else {
+        this.toasts.mostrar(`Stand ${editado.designador} añadido`, 'exito');
+      }
+    } catch (error) {
+      const mensaje = mensajeDeError(error);
+      this.registro.error(`No se pudo añadir el stand ${editado.designador}: ${mensaje}`);
+      throw new Error(mensaje);
+    } finally {
+      this.marcarCargando(false);
+    }
+  }
 
   private editarStand(id: string): void {
     if (this.estado.cargando) return;
@@ -1739,7 +1989,18 @@ class Aplicacion {
           ? `Stand ${editado.designador} actualizado (${cambios.join(', ')}).`
           : `Stand ${editado.designador} guardado sin cambios.`,
       );
-      this.toasts.mostrar(`Stand ${anterior.designador} guardado`, 'exito');
+      if (!tieneCoordenadas(editado)) {
+        this.registro.aviso(
+          `El stand ${editado.designador} no tiene coordenadas: está en el listado, pero no se muestra en el mapa.`,
+        );
+        this.toasts.mostrar(
+          `Stand ${anterior.designador} guardado sin coordenadas`,
+          'aviso',
+          6500,
+        );
+      } else {
+        this.toasts.mostrar(`Stand ${anterior.designador} guardado`, 'exito');
+      }
     } catch (error) {
       const mensaje = mensajeDeError(error);
       this.registro.error(`No se pudo guardar el stand ${anterior.designador}: ${mensaje}`);
@@ -1798,10 +2059,15 @@ class Aplicacion {
       : 'Edita en el mapa la posición, el radio o el polígono COORD del stand seleccionado';
   }
 
-  private actualizarBotonesEstado(listo = !this.estado.cargando): void {
+  private actualizarBotonesEstado(
+    listo = !this.estado.cargando,
+    problemasSalud?: readonly ProblemaSalud[],
+  ): void {
     this.botonRecargarAip.disabled = !listo || this.estado.urlsAip.length === 0;
+    this.botonAnadirStand.disabled = !listo || this.estado.aeropuerto === '';
     this.botonSalud.disabled = !listo || !this.estado.hayDatos;
-    const problemas = this.estado.hayDatos ? analizarSalud(this.estado.stands) : [];
+    const problemas =
+      problemasSalud ?? (this.estado.hayDatos ? analizarSalud(this.estado.stands) : []);
     const errores = problemas.filter((problema) => problema.severidad === 'error').length;
     const avisos = problemas.length - errores;
     this.botonSalud.textContent = problemas.length > 0 ? `Salud (${problemas.length})` : 'Salud';
@@ -1845,6 +2111,22 @@ class Aplicacion {
     if (this.estado.modoGeometriaId === null) this.actualizarBotonesEstado();
   }
 
+  // Selecciona todos los stands del aeropuerto con esos indicativos, aunque un
+  // filtro los oculte en el mapa y en la lista, y abre la edición masiva.
+  private abrirEdicionMasivaGrupo(indicativos: readonly string[]): void {
+    if (this.estado.cargando) return;
+    const ids = idsDeStandsConIndicativos(this.estado.stands, indicativos);
+    if (ids.length === 0) return;
+    this.estado.seleccionados = new Set(ids);
+    this.estado.seleccionadoId = ids[0] ?? null;
+    this.estado.anclaSeleccion = ids[0] ?? null;
+    this.registro.info(
+      `Grupo ${indicativos.join(', ')}: ${ids.length} stand${ids.length === 1 ? '' : 's'} seleccionado${ids.length === 1 ? '' : 's'} para edición masiva.`,
+    );
+    this.renderizar();
+    this.abrirEdicionMasiva();
+  }
+
   private abrirEdicionMasiva(): void {
     if (this.estado.cargando) return;
     const seleccionados = this.estado.stands.filter((stand) =>
@@ -1866,7 +2148,13 @@ class Aplicacion {
   ): Promise<string[]> {
     if (this.estado.cargando) return ['Hay otra operación en curso. Espera a que termine.'];
     const { aeropuerto, stands } = this.estado;
-    const resultado = aplicarEdicionMasiva(stands, ids, cambios);
+    let db: AircraftDatabase | null = null;
+    try {
+      db = await window.standdeck.aircraftDb.get();
+    } catch {
+      db = null;
+    }
+    const resultado = aplicarEdicionMasiva(stands, ids, cambios, db);
     if (resultado.errores.length > 0) return resultado.errores;
     if (resultado.modificados === 0) {
       this.registro.info('Edición masiva sin cambios: los stands seleccionados ya tenían esos valores.');
@@ -1952,7 +2240,13 @@ class Aplicacion {
       this.registro.aviso(`No hay stands guardados para ${icao}: no hay nada que exportar.`);
       return;
     }
-    const problemas = analizarSalud(this.estado.stands);
+    const activos = this.estado.stands.filter((stand) => stand.activo !== false);
+    if (activos.length === 0) {
+      this.registro.aviso(`No hay stands activos para exportar en ${icao}: activa al menos un stand.`);
+      this.toasts.mostrar('No hay stands activos para exportar', 'aviso', 5000);
+      return;
+    }
+    const problemas = analizarSalud(activos);
     const errores = problemas.filter((problema) => problema.severidad === 'error');
     if (errores.length > 0) {
       const texto = `${errores.length} error${errores.length === 1 ? '' : 'es'}`;
@@ -2313,21 +2607,49 @@ class Aplicacion {
     this.renderizar();
   }
 
+  private leerLetrasFiltro(grupo: HTMLElement, permitidas: readonly string[]): string {
+    const marcadas = new Set(
+      [...grupo.querySelectorAll<HTMLInputElement>('input[type=checkbox]:checked')].map(
+        (casilla) => casilla.value,
+      ),
+    );
+    return permitidas.filter((letra) => marcadas.has(letra)).join('');
+  }
+
+  private sincronizarFiltrosLetras(): void {
+    const marcar = (grupo: HTMLElement, letras: string): void => {
+      const activas = new Set(letras.toUpperCase().split(''));
+      for (const casilla of grupo.querySelectorAll<HTMLInputElement>('input[type=checkbox]')) {
+        casilla.checked = activas.has(casilla.value);
+      }
+    };
+    marcar(this.filtroWtc, this.estado.filtros.wtc);
+    marcar(this.filtroUse, this.estado.filtros.use);
+    marcar(this.filtroEnginetype, this.estado.filtros.engineType);
+    const prioridad =
+      this.estado.filtros.prioridad === '' ? '' : String(this.estado.filtros.prioridad);
+    for (const casilla of this.filtroPrioridad.querySelectorAll<HTMLInputElement>(
+      'input[type=checkbox]',
+    )) {
+      casilla.checked = casilla.value === prioridad;
+    }
+  }
+
   private vaciarControlesFiltros(): void {
     for (const control of [
       this.buscadorDesignador,
       this.filtroRampa,
       this.filtroMaxAcft,
+      this.filtroCodeMin,
+      this.filtroCodeMax,
       this.filtroSalida,
       this.filtroSchengen,
-      this.filtroWtc,
-      this.filtroUse,
-      this.filtroPrioridad,
       this.filtroCallsign,
       this.filtroNotAdep,
     ]) {
       control.value = '';
     }
+    this.sincronizarFiltrosLetras();
   }
 
   private limpiarFiltros(): void {
@@ -2351,25 +2673,78 @@ class Aplicacion {
         filtrados.some((stand) => stand.id === idGeometria);
       if (!sigueVisible) this.salirModoGeometria();
     }
+    if (this.estado.modoPosicionId !== null) {
+      const idPosicion = this.estado.modoPosicionId;
+      const sigueVisible =
+        seleccionados.size === 1 &&
+        seleccionados.has(idPosicion) &&
+        filtrados.some((stand) => stand.id === idPosicion);
+      if (!sigueVisible) this.cancelarSeleccionPosicion();
+    }
 
     const vacio = hayDatos
       ? undefined
       : `Sin stands guardados para ${aeropuerto}.\nCarga el AIP (HTML o PDF) o importa un fichero GRPlugin (.txt).`;
-    this.lista.render(filtrados, stands.length, seleccionados, seleccionadoId, orden, vacio);
+    const problemasSalud = stands.length > 0 ? analizarSalud(stands) : [];
+    const alertas = new Map<string, 'error' | 'aviso'>();
+    // Sin coordenadas se marca en rojo, aunque en Salud sea un aviso.
+    for (const stand of stands) {
+      if (!tieneCoordenadas(stand)) alertas.set(stand.id, 'error');
+    }
+    for (const problema of problemasSalud) {
+      if (alertas.get(problema.standId) === 'error') continue;
+      alertas.set(problema.standId, problema.severidad === 'error' ? 'error' : 'aviso');
+    }
+    this.lista.render(
+      filtrados,
+      stands.length,
+      seleccionados,
+      seleccionadoId,
+      orden,
+      vacio,
+      alertas,
+    );
     const tema = resolverTemaMapa(filtros, this.estado.temaMapa);
+    const grupos = this.estado.agruparIndicativos
+      ? crearGruposIndicativos(filtrados, stands)
+      : null;
+    this.gruposMapa = grupos ?? [];
     this.selectorTemaMapa.value = this.estado.temaMapa;
+    this.checkboxAgruparIndicativos.checked = this.estado.agruparIndicativos;
     this.mapa.setVisibles(new Set(filtrados.map((stand) => stand.id)));
     this.mapa.setTema(tema);
+    this.mapa.setGruposIndicativos(grupos);
     this.mapa.setSeleccionados(seleccionados);
-    this.actualizarLeyendaMapa(tema, stands, filtrados);
-    this.actualizarBotonesEstado();
+    this.actualizarLeyendaMapa(tema, stands, filtrados, grupos);
+    this.actualizarBotonesEstado(!this.estado.cargando, problemasSalud);
   }
 
   private actualizarLeyendaMapa(
     tema: TemaMapa,
     stands: readonly Stand[],
     filtrados: readonly Stand[],
+    grupos: readonly GrupoIndicativos[] | null,
   ): void {
+    if (grupos !== null) {
+      this.leyendaTitulo.textContent = 'Indicativos comunes';
+      const items = grupos.map(
+        (grupo, indice) =>
+          `<button type="button" class="leyenda__item leyenda__item--grupo" data-grupo-indicativos="${indice}" title="Selecciona todos los stands con ${escaparHtml(grupo.indicativos.join(', '))} y abre la edición masiva"><i class="leyenda__punto" style="background:${grupo.color}"></i>${escaparHtml(grupo.indicativos.join(', '))} <span class="leyenda__cuenta">(${grupo.ids.length})</span></button>`,
+      );
+      const sinIndicativos = filtrados.filter((stand) =>
+        stand.callsign.every((valor) => valor.trim() === ''),
+      ).length;
+      if (sinIndicativos > 0) {
+        items.push(
+          `<span class="leyenda__item" title="${sinIndicativos} stands sin CALLSIGN"><i class="leyenda__punto" style="background:#94a3b8"></i>Sin indicativos <span class="leyenda__cuenta">(${sinIndicativos})</span></span>`,
+        );
+      }
+      this.leyendaItems.innerHTML =
+        items.length === 0
+          ? '<span class="leyenda__vacio">Sin stands visibles</span>'
+          : items.join('');
+      return;
+    }
     const leyenda = crearLeyendaTema(tema, stands, filtrados);
     this.leyendaTitulo.textContent = leyenda.titulo;
     this.leyendaItems.innerHTML =
@@ -2437,11 +2812,50 @@ class Aplicacion {
         movimientos,
         (id) => this.restaurarVersionHistorial(id),
         () => this.deshacerUltimoCambio(),
+        () => this.solicitarEliminarHistorial(),
       );
     } catch (error) {
       const mensaje = mensajeDeError(error);
       this.registro.error(`No se pudo cargar el historial de ${icao}: ${mensaje}`);
       this.toasts.mostrar(`No se pudo cargar el historial: ${mensaje}`, 'error', 7000);
+    }
+  }
+
+  private solicitarEliminarHistorial(): Promise<string | null> {
+    if (this.estado.cargando || this.estado.aeropuerto === '') return Promise.resolve(null);
+    const icao = this.estado.aeropuerto;
+    this.dialogoConfirmacion.abrir({
+      titulo: `Eliminar historial de ${icao}`,
+      mensaje:
+        `Se borrarán todas las copias anteriores y los movimientos del historial de ${icao}. ` +
+        'Los stands actuales no se modifican ni se revierten. Esta acción no se puede deshacer.',
+      textoConfirmar: 'Eliminar historial',
+      destructivo: true,
+      alConfirmar: () => {
+        void this.confirmarEliminarHistorial(icao);
+      },
+    });
+    return Promise.resolve(null);
+  }
+
+  private async confirmarEliminarHistorial(icao: string): Promise<void> {
+    if (this.estado.cargando || this.estado.aeropuerto !== icao) return;
+    try {
+      await window.standdeck.eliminarHistorial(icao);
+      await this.refrescarHistorial();
+      if (this.dialogoHistorial.abierto()) {
+        this.dialogoHistorial.actualizar(this.estado.historial, this.estado.movimientos);
+        this.dialogoHistorial.mostrarError(null);
+      }
+      this.registro.info(
+        `Historial de cambios de ${icao} eliminado; los stands actuales no se modifican.`,
+      );
+      this.toasts.mostrar('Historial de cambios eliminado', 'exito');
+    } catch (error) {
+      const mensaje = mensajeDeError(error);
+      this.registro.error(`No se pudo eliminar el historial de ${icao}: ${mensaje}`);
+      this.toasts.mostrar(`No se pudo eliminar el historial: ${mensaje}`, 'error', 7000);
+      if (this.dialogoHistorial.abierto()) this.dialogoHistorial.mostrarError(mensaje);
     }
   }
 
@@ -2627,12 +3041,136 @@ class Aplicacion {
   }
 
   private salirModoGeometria(): void {
+    this.cancelarSeleccionPosicion();
     if (this.estado.modoGeometriaId === null) return;
     this.estado.modoGeometriaId = null;
     this.mapa.salirGeometria();
     this.geometriaControles.hidden = true;
     this.geometriaInfo.textContent = '';
     this.actualizarBotonEditarSeleccion();
+  }
+
+  // --- Seleccionar posición en el mapa -------------------------------------
+
+  // Entra en modo de selección para un stand sin coordenadas: el siguiente clic en
+  // el mapa le asigna lat/lon y guarda el cambio.
+  private elegirPosicionEnMapa(id: string): void {
+    if (this.estado.cargando) return;
+    const stand = this.estado.stands.find((candidato) => candidato.id === id);
+    if (stand === undefined || tieneCoordenadas(stand)) return;
+    this.salirModoGeometria();
+    if (this.estado.modoMasivo) {
+      this.estado.modoMasivo = false;
+      this.mapa.activarModoMasivo(false);
+      this.actualizarBotonModoMasivo();
+    }
+    this.estado.modoPosicionId = id;
+    this.estado.seleccionados = new Set([id]);
+    this.estado.seleccionadoId = id;
+    this.estado.anclaSeleccion = id;
+    this.renderizar();
+    const centro = buscarAeropuerto(this.estado.aeropuerto);
+    if (centro !== undefined) this.mapa.centrarEnPunto(centro.lat, centro.lon);
+    this.seleccionPosicionStand.textContent = stand.designador;
+    this.seleccionPosicionControles.hidden = false;
+    this.mapa.iniciarSeleccionPosicion((lat, lon) => {
+      void this.asignarPosicionDesdeMapa(id, lat, lon);
+    });
+    this.registro.info(
+      `Elige la posición de ${stand.designador}: haz clic en el mapa. Pulsa Esc o Cancelar para salir.`,
+    );
+  }
+
+  // Elección de posición para un alta del resumen de importación: el diálogo se
+  // oculta mientras tanto y se reabre con las coordenadas al elegir el punto.
+  private iniciarSeleccionMapaParaRevision(
+    designador: string,
+    alElegir: (lat: number, lon: number) => void,
+    alCancelar: () => void,
+  ): void {
+    this.salirModoGeometria();
+    if (this.estado.modoMasivo) {
+      this.estado.modoMasivo = false;
+      this.mapa.activarModoMasivo(false);
+      this.actualizarBotonModoMasivo();
+    }
+    this.seleccionRevisionMapa = { alElegir, alCancelar };
+    this.seleccionPosicionStand.textContent = designador;
+    this.seleccionPosicionControles.hidden = false;
+    this.mapa.iniciarSeleccionPosicion((lat, lon) => {
+      const pendiente = this.seleccionRevisionMapa;
+      this.seleccionRevisionMapa = null;
+      this.seleccionPosicionControles.hidden = true;
+      this.seleccionPosicionStand.textContent = '';
+      if (pendiente === null) return;
+      this.registro.info(
+        `Posición de ${designador} elegida en el mapa (${lat.toFixed(6)}, ${lon.toFixed(6)}).`,
+      );
+      pendiente.alElegir(lat, lon);
+    });
+    this.registro.info(
+      `Elige la posición de ${designador}: haz clic en el mapa. Pulsa Esc o Cancelar para volver al resumen.`,
+    );
+  }
+
+  private cancelarSeleccionPosicion(silenciosa = false): void {
+    const revision = this.seleccionRevisionMapa;
+    const estaba = this.estado.modoPosicionId !== null || revision !== null;
+    this.seleccionRevisionMapa = null;
+    this.estado.modoPosicionId = null;
+    this.mapa.cancelarSeleccionPosicion();
+    this.seleccionPosicionControles.hidden = true;
+    this.seleccionPosicionStand.textContent = '';
+    if (revision !== null) {
+      if (!silenciosa) {
+        this.registro.info('Selección de posición en el mapa cancelada.');
+        revision.alCancelar();
+      }
+      return;
+    }
+    if (estaba && !silenciosa) {
+      this.registro.info('Selección de posición en el mapa cancelada.');
+    }
+  }
+
+  private async asignarPosicionDesdeMapa(id: string, lat: number, lon: number): Promise<void> {
+    this.cancelarSeleccionPosicion(true);
+    if (this.estado.cargando) return;
+    const { aeropuerto, stands } = this.estado;
+    const stand = stands.find((candidato) => candidato.id === id);
+    if (stand === undefined) return;
+    const actualizado: Stand = { ...stand, lat, lon };
+    const otros = stands.filter((candidato) => candidato.id !== id).map((c) => c.designador);
+    const errores = validarStand(actualizado, otros);
+    if (errores.length > 0) {
+      const mensaje = errores.join(' ');
+      this.registro.error(`No se pudo asignar la posición de ${stand.designador}: ${mensaje}`);
+      this.toasts.mostrar(`No se pudo asignar la posición: ${mensaje}`, 'error', 7000);
+      return;
+    }
+    const nuevos = stands.map((candidato) =>
+      candidato.id === id ? actualizado : candidato,
+    );
+    this.marcarCargando(true);
+    try {
+      await window.standdeck.guardarStands(
+        aeropuerto,
+        nuevos,
+        `Asignar posición a ${stand.designador}`,
+      );
+      this.aplicarCambioEnStands(nuevos);
+      await this.refrescarHistorial();
+      this.registro.info(
+        `Posición de ${stand.designador} asignada desde el mapa (${lat.toFixed(6)}, ${lon.toFixed(6)}).`,
+      );
+      this.toasts.mostrar(`Posición de ${stand.designador} asignada`, 'exito');
+    } catch (error) {
+      const mensaje = mensajeDeError(error);
+      this.registro.error(`No se pudo guardar la posición de ${stand.designador}: ${mensaje}`);
+      this.toasts.mostrar(`No se pudo guardar la posición: ${mensaje}`, 'error', 7000);
+    } finally {
+      this.marcarCargando(false);
+    }
   }
 
   private async aplicarGeometria(): Promise<void> {

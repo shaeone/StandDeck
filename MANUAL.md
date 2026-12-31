@@ -26,8 +26,9 @@ GRPlugin (Ground Radar Plugin de EuroScope).
 - Descarga y mantiene al día la base de características de aeronaves de la FAA
   (FAA Aircraft Characteristics Database), que se usa para calcular las medidas
   de ancho, largo y alto. La app añade además un suplemento de helicópteros (la
-  base de la FAA solo trae aviones): la tabla de la FAA AC 150/5390-2D y los
-  modelos H160 y H175.
+  base de la FAA no los incluye): la tabla de la FAA AC 150/5390-2D y los
+  modelos H160 y H175, y otro de aviones anfibios de extinción: CL-215 (CL2T) y
+  CL-415 (CL4T).
 
 La aplicación no tiene servidor propio ni telemetría. Solo se conecta a
 internet para cargar el AIP desde URL, descargar las teselas de OpenStreetMap,
@@ -142,8 +143,8 @@ De arriba abajo:
   - **Centrar mapa**.
 - **Barra de herramientas**: muestra la **carpeta de exportación** elegida
   (con el botón **Elegir carpeta…** / **Cambiar carpeta…**) y el estado de la
-  **base de aeronaves FAA** (fecha, número de aeronaves, insignia y botón
-  **Actualizar base de aeronaves**).
+  **base de aeronaves FAA** (fecha, número de aeronaves, insignia, botón
+  **Consultar base…** y botón **Actualizar base de aeronaves**).
 - **Panel izquierdo**: filtros, buscador de designador, botones de selección y
   la tabla de stands.
 - **Panel derecho**: mapa de Leaflet con los marcadores de los stands.
@@ -200,16 +201,21 @@ En ambos casos:
 - Si el documento no corresponde al aeropuerto seleccionado, o no se puede
   parsear, se muestra un error y **no se guarda nada**.
 - Si se cargan varios documentos, sus stands se unen sin duplicar designadores
-  y los avisos indican el archivo al que pertenecen.
-- Las filas incompletas, con coordenadas inválidas, sin designador o duplicadas
-  se avisan y se ignoran sin romper la carga.
-- En las observaciones `INCOMP.` solo se importan los **designadores de stands
-  que se pueden leer**. Las notas de medidas (`MAX SPAN`, `MAX DIM`…) se
-  ignoran. Las **incompatibilidades condicionales** que no se pueden escribir
-  como lista de stands (por ejemplo «entrada si PRKG 4 está ocupado» o «con
-  operaciones simultáneas en H2, salvo Bell 212 y EC-225») se **omiten** y se
-  avisan como **no legibles o descifrables**, con el stand y el texto. El resto
-  de datos del stand sí se importa.
+  con la misma rampa y los avisos indican el archivo al que pertenecen. El mismo
+  designador en **rampas distintas** son stands distintos y se conservan todos.
+- Las filas incompletas o sin designador se avisan y se ignoran sin romper la
+  carga. Un duplicado es el mismo designador en la misma rampa (o sin rampa): se
+  avisa y se conserva la primera fila. Si una fila tiene designador pero la coordenada falta o
+  no es válida (por ejemplo `-`), se avisa y el stand se añade igualmente sin
+  coordenadas, tanto en HTML como en PDF (en la lista, sin marcador en el mapa).
+- En las observaciones `INCOMP.` se importan los **designadores de stands que se
+  pueden leer**. Las notas de medidas (`MAX SPAN`, `MAX DIM`…) se ignoran. Un
+  designador con una nota entre paréntesis (`INCOMP. 7A (8)`, `INCOMP. 10, 10A
+  (1)`) se importa igualmente como incompatible. El **texto condicional** que
+  sigue a la lista y que no se puede escribir como lista de stands (por ejemplo
+  «entrada si PRKG 4 está ocupado» o «con operaciones simultáneas en H2, salvo
+  Bell 212 y EC-225») se **omite** y se avisa como **no legible o descifrable**,
+  con el stand y el texto. El resto de datos del stand sí se importa.
 
 ### Primera carga
 
@@ -229,6 +235,15 @@ El parser deduce además:
 - Ancho, largo y alto (`WINGSPAN`, `LENGTH`, `HEIGHT`) a partir de los metros
   explícitos del AIP o, si no los hay, de la base FAA para los códigos de
   `MAX ACFT`.
+- `CODE` máximo (A–F) a partir de la envergadura máxima del AIP (`MAX ACFT` o
+  medidas explícitas): A < 15 m, B 15–<24 m, C 24–<36 m, D 36–<52 m, E 52–<65 m
+  y F 65–80 m. Si el aeropuerto ya tenía datos, el `CODE` deducido del AIP
+  prevalece y se avisa si cambia. Al abrir un aeropuerto guardado con `CODE`
+  máximo vacío, se rellena con el valor deducido del AIP. Si cambias
+  **Máx. aeronave** en el editor, en la edición masiva o en la revisión del AIP,
+  se recalcula también `CODE` máximo según la envergadura; en el editor se ve en
+  el formulario al momento y se conserva el `CODE` si lo cambias a mano en la
+  misma edición.
 - En `MAX ACFT` solo se admite un código ICAO o una medida en metros. Se quitan
   las notas entre paréntesis y, si hay dos aeronaves (`B744/A346`), se elige la
   de mayor tamaño según la base FAA; el resto de textos se omiten. Los ajustes
@@ -240,17 +255,30 @@ El parser deduce además:
 Si el aeropuerto ya tiene `stands.json`, una carga nueva **nunca sobrescribe
 nada directamente**:
 
+- La revisión empareja los stands por designador teniendo en cuenta la
+  **rampa** cuando viene especificada: primero busca la misma designación y
+  rampa; si no hay rampa en algún lado (GRPlugin) o el AIP cambia la rampa,
+  elige la posición más cercana entre los candidatos con ese designador. El
+  mismo designador en rampas distintas no se pisa ni crea duplicados.
 - Se calcula una revisión con los **campos modificados** (rampa, máx. aeronave,
   salida, incompatibilidades y posición), los **stands nuevos**, los stands que
-  **desaparecen del AIP** y los stands **omitidos** (eliminados por ti que
-  siguen en el AIP: no se vuelven a añadir).
-- Si el AIP trae **incompatibilidades condicionales no descifrables**, se
-  omiten y el diálogo las muestra como «no legible o descifrable», con el stand
-  y el texto original. Solo se importan los designadores que sí se pueden leer.
+  **desaparecen del AIP** y las **altas eliminadas previamente**: si un stand
+  que ya existía se eliminó y sigue en el AIP, vuelve a aparecer como alta con
+  la etiqueta **«Eliminado previamente»** y la casilla desmarcada. Si no la
+  marcas, no se añade a la lista.
+- Si el AIP trae **texto condicional no descifrable** tras una lista de
+  incompatibles, se omite el texto y los designadores de la lista se importan
+  igualmente como incompatibles. El diálogo lo muestra como «no legible o
+  descifrable», con el stand y el texto original.
 - Los **ajustes de MAX ACFT** (valores omitidos o elección de la aeronave mayor)
   se listan en el diálogo y se resumen en la cabecera.
 - Los **stands nuevos** aparecen en una tabla editable: puedes cambiar rampa,
   máx. aeronave, salida, incompatibilidades y coordenadas antes de importarlos.
+  Si un stand no trae coordenadas, usa **Seleccionar en mapa** en su fila: el
+  resumen se oculta, haces clic en el mapa y vuelve con Lat y Lon rellenas sin
+  perder los demás cambios. También puedes escribirlas a mano. Un alta marcada
+  sin coordenadas da error al pulsar **Aplicar** y no se importa hasta rellenar
+  Lat y Lon.
 - Se abre el diálogo de revisión. Cada fila muestra el valor actual de la app y
   el valor del AIP nuevo, con etiquetas «App» y «AIP». El valor AIP nuevo es
   editable (rampa, máx. aeronave, salida, incompatibilidades, lat y lon) antes
@@ -258,6 +286,14 @@ nada directamente**:
 - Si un campo lo habías editado tú, aparece como **conflicto**: la casilla llega
   desmarcada para no pisar tu edición. Si el stand solo venía de GRPlugin no es
   un conflicto: el AIP prevalece y los cambios llegan marcados.
+- Si la **posición** difiere en **más de 25 m**, la revisión muestra el aviso
+  «Posición a más de 25 m: verificar» y la casilla de posición llega
+  **desmarcada** por defecto para verificarla manualmente. Si difiere en 25 m o
+  menos, prevalece el AIP y la casilla llega marcada (salvo el conflicto anterior).
+- Los parking que no tienen coordenadas en el AIP no se ignoran: su **Posición**
+  aparece en la revisión con lat y lon vacías para que las introduzcas antes de
+  aplicar. Si el stand ya tiene coordenadas en la app, la casilla llega
+  desmarcada (conflicto) para no borrarlas.
 - Los campos GRPlugin (USE, WTC, PRIORITY, BLOCKS…) no se comparan ni se
   tocan. Las medidas comunes de ancho, largo y alto sí se actualizan con el
   valor del AIP y un aviso si difieren.
@@ -283,12 +319,16 @@ vuelve a cargar las últimas URL válidas guardadas para el aeropuerto.
    - **Solo añadir nuevos**: añade los que no existían y no toca los demás.
 4. El diálogo muestra el **listado de cambios** por stand (nuevos,
    actualizados con sus campos, ignorados y eliminados) y las **incongruencias**
-   con el AIP guardado, si las hay. Al importar prevalece siempre el AIP.
+   con el AIP guardado, si las hay. Al importar prevalece siempre el AIP. Un
+   stand nuevo que ya existía y se eliminó aparece como **«Nuevo (eliminado
+   previamente)»** y se vuelve a importar.
 5. Pulsa **Importar**. Si hay errores o avisos, se listan con su línea e ICAO.
 
 Detalles importantes:
 
 - Los campos ausentes en el bloque no sobrescriben los valores existentes.
+- Un bloque `STAND` sin coordenadas ni líneas `COORD` se añade igualmente con
+  aviso y sin marcador en el mapa.
 - `BLOCKS` sin umbral se guardan como **Incompatibilidades**. `BLOCKS` con
   umbral y `LIMITS` se guardan aparte, en sus listas del editor. Si el AIP tiene
   incompatibilidades, prevalecen las del AIP.
@@ -303,9 +343,17 @@ Detalles importantes:
 ## 7. Consultar, filtrar y buscar
 
 - **Filtros de la cabecera de la lista**: designador (buscador de la cabecera),
-  rampa, máx. aeronave, salida, Schengen, admite WTC, admite USE, prioridad
-  exacta, CALLSIGN y NOTADEP. Afectan a la vez a la tabla y al mapa.
-  **Limpiar** los quita todos.
+  rampa, máx. aeronave, CODE mínimo, CODE máximo, salida, Schengen, prioridad,
+  CALLSIGN, NOTADEP y, debajo, USE, WTC y ENGINE TYPE (letras marcables).
+  Afectan a la vez a la tabla y al mapa. **Limpiar** los quita todos.
+- **Prioridad**: círculos con el valor exacto de `PRIORITY` (−3 a +3, incluido
+  0). Solo se marca uno; volver a pulsarlo lo quita.
+- **USE, WTC y ENGINE TYPE**: marca una o varias letras (`A`, `B`, `C`, `H`,
+  `I`, `M`, `P`, `T`; `L`, `M`, `H`, `J`; `E`, `J`, `P`, `R`, `T`). Se muestran
+  los stands que tienen asignada alguna de las letras marcadas. Un stand con el
+  campo vacío no aparece cuando hay alguna letra marcada. Los tres grupos van en
+  una misma fila si el ancho de la barra lateral lo permite; si no, se reparten
+  en varias filas.
 - **Designador, CALLSIGN y NOTADEP con comodines**: sin `*` buscan los que
   contienen el texto (por ejemplo `T`). Con `*` el patrón cubre el valor
   completo: `*A` muestra los terminados en A, `3*` los que empiezan por 3
@@ -315,8 +363,24 @@ Detalles importantes:
 - **Buscador de designador**: es un filtro más; `Enter` selecciona y centra el
   primer stand visible y `Ctrl/Cmd+F` enfoca el filtro.
 - **Mapa temático**: el selector de la leyenda permite «Según filtro activo» o
-  un tema explícito (salida, Schengen, prioridad, WTC, USE). Los marcadores se
-  colorean por ese campo y la leyenda solo muestra las categorías visibles.
+  un tema explícito (salida, Schengen, prioridad, WTC, USE, ENGINE TYPE, CODE
+  mínimo, CODE máximo). Los marcadores se colorean por ese campo, con un color
+  distinto para cada valor (gris si no hay datos), y la leyenda solo muestra las
+  categorías visibles. Los stands sin coordenadas no tienen marcador.
+- **Agrupar por indicativos comunes**: marca **Indicativos** en la leyenda. Los
+  stands visibles con el mismo conjunto de `CALLSIGN` forman un grupo (no
+  importan mayúsculas, orden ni repetidos). Cada grupo tiene su color en los
+  marcadores y en la leyenda. Además, se dibuja un polígono con borde azul
+  discontinuo alrededor de los stands más cercanos de cada grupo (a 200 m o
+  menos entre sí); los stands del mismo grupo que quedan lejos no entran en ese
+  polígono. En la esquina inferior derecha del polígono se muestran los
+  indicativos comunes. Los stands sin `CALLSIGN` se ven en gris. Al pulsar una
+  entrada de indicativos de la leyenda se seleccionan todos los stands del
+  aeropuerto con esos indicativos, aunque un filtro los oculte, y se abre la
+  edición masiva. La etiqueta de indicativos de cada polígono del mapa hace lo
+  mismo al pulsarla; al pasar el ratón por ella se resalta su polígono.
+- **Etiquetas de designador**: con zoom 16 o mayor, cada marcador muestra su
+  designador al lado, en negro con contorno blanco.
 - **Tipo de mapa**: el selector de la leyenda cambia el mapa base entre
   **OpenStreetMap** (por defecto), **Google Maps** y **Satélite**. La elección
   se guarda y se recupera al volver a abrir la aplicación. El filtro oscuro de
@@ -343,13 +407,24 @@ Detalles importantes:
 
 ## 8. Editar
 
+### Añadir un stand
+
+Pulsa **＋ Añadir stand** en la cabecera de la lista (con un aeropuerto
+seleccionado). Se abre el editor en blanco: escribe el designador y los campos
+que quieras. Latitud y longitud son opcionales; si las dejas vacías, el stand se
+añade igualmente con un aviso y aparece en la lista, pero no en el mapa hasta
+que le des geometría (selecciónalo y pulsa **Geometría**; el editor empieza en el
+centro del mapa). Al añadir se limpian los filtros para que el stand nuevo quede
+visible.
+
 ### Editar un stand
 
 Pulsa ✎ en la fila, haz doble clic en la fila o en el marcador, o usa **Editar
 stand** en el popup. Se abre el editor con todos los campos:
 
-- **AIP y posición**: designador, rampa, máx. aeronave, salida, radio, latitud
-  y longitud, e incompatibilidades.
+- **AIP y posición**: designador, rampa, máx. aeronave, salida, radio
+  (calculado del máx. aeronave), latitud y longitud (vacías = sin coordenadas),
+  e incompatibilidades.
 - **GRPlugin**: `USE`, `WTC`, `NOTWTC`, `ENGINETYPE`, `NOTENGINETYPE`,
   `PRIORITY`, `CODE` mínimo y máximo, Schengen, `HEADING`, `MANUAL`, `AREA`,
   `ATYP`, `NOTATYP`, `WINGSPAN`/`LENGTH`/`HEIGHT`/`MTOW` mínimos y máximos,
@@ -363,14 +438,55 @@ motores admiten varias letras; `PRIORITY` y `CODE` admiten una sola opción.
 
 El campo **Máx. aeronave** acepta texto libre y tiene **buscador de aeronaves**:
 al enfocarlo o escribir muestra sugerencias de la base FAA por código ICAO,
-fabricante o modelo (por ejemplo `A320`, `Airbus`, `737`). Se navega con
-flechas, `Enter` elige y `Esc` cierra; el texto libre nunca se bloquea.
+fabricante o modelo (por ejemplo `A320`, `Airbus`, `737`). También reconoce
+alias de código: `CL215` o `CL-215` muestran `CL2T`. Se navega con flechas,
+`Enter` elige y `Esc` cierra; el texto libre nunca se bloquea. Al cambiar
+**Máx. aeronave** se actualiza `CODE` máximo solo en el formulario según la
+envergadura; si eliges otro `CODE` máximo a mano, se conserva tu elección.
+
+El **Radio** se calcula automáticamente del **Máx. aeronave** con la base FAA:
+es el radio del círculo que contiene la aeronave (mitad de la diagonal entre
+envergadura y longitud), redondeado al alza. Si no hay datos suficientes usa
+32 m. El radio de los ficheros GRPlugin se descarta. Al cambiar **Máx.
+aeronave** se recalcula; si escribes otro radio a mano en el mismo cambio, se
+conserva. También se puede ajustar a mano en el editor o en **Geometría**.
+Junto al **Radio**, el botón **Copiar círculo** genera 24 puntos del círculo con
+centro en la latitud y longitud del stand y ese radio, y los copia al
+portapapeles en formato `COORD` (una línea por punto, cada 15°).
+
+El panel **Cambios respecto al original** aparece minimizado; haz clic en su
+cabecera para abrir o cerrar el listado.
 
 **Deshacer** (o `Ctrl/Cmd+Z` dentro del editor) revierte el último cambio del
 formulario. **Guardar cambios** valida los valores y escribe `stands.json` al
 momento; si falla la escritura, no se cambia nada. **Restaurar** (en la sección
 de originales) devuelve un campo o todos los de una fuente (AIP o GRPlugin) a su
 valor original.
+
+### Asignar posición a un stand sin coordenadas
+
+Los stands sin latitud ni longitud muestran el botón **Seleccionar en mapa** a la
+derecha de su fila (antes de ✎ y ✕). Púlsalo y haz clic en el punto del mapa
+donde está el stand: se guardan la latitud y la longitud de ese punto, el
+marcador aparece en el mapa y el cambio queda en el historial. **Cancelar** o
+`Esc` salen del modo sin modificar el stand. Mientras eliges la posición, el
+cursor del mapa es una cruz y arriba se indica qué stand vas a colocar. Este
+botón solo aparece en stands sin coordenadas.
+
+En el **Resumen de la importación** y en la revisión del AIP, las altas sin
+coordenadas también tienen **Seleccionar en mapa**. El resumen se oculta, haces
+clic en el mapa y vuelve con Lat y Lon rellenas; **Cancelar** o `Esc` vuelven al
+resumen sin cambios. Un alta sin coordenadas no se puede importar: si está
+marcada, la ventana muestra un error hasta añadir Lat y Lon a mano o con
+**Seleccionar en mapa**.
+
+### Activar o desactivar un stand
+
+Cada fila de la lista tiene un botón **Activo** / **Inactivo**. Al pulsarlo se
+guarda el estado en `stands.json` y queda en el historial. Un stand desactivado
+se ve atenuado en la lista y en el mapa como un círculo con borde negro
+discontinuo y sin fondo. Nunca se exporta a GRPlugin; si todos los stands del
+aeropuerto están desactivados, la exportación avisa y no genera fichero.
 
 ### Geometría en el mapa
 
@@ -399,18 +515,30 @@ guarda `stands.json`.
    clic, o marcadores del mapa con `Mayús` + clic, y pulsar **Editar selección
    (N)**. Con el botón derecho sobre un stand seleccionado (mapa o lista) se
    abre **Editar stand(s) seleccionados**, que abre este mismo panel.
-2. Se abre el panel de **campos comunes**: `USE`, `WTC`, `PRIORITY`, `CALLSIGN`,
-   Schengen, `NOTADEP`, `WINGSPAN máximo`, `LENGTH máximo`, `Radio`, `Salida` y
-   `Máx. aeronave`.
+2. Se abre el panel de **campos comunes**. Tiene el mismo ancho, la misma
+   estructura en secciones y los mismos campos que el editor individual:
+   Identificación y posición, Restricciones de asignación, Tipo y tamaño de
+   aeronave, Rutas y observaciones, BLOCKS con umbral y LIMITS, y Geometría
+   poligonal COORD. Los campos editables en masa son: `USE`, `WTC`, `NOTWTC`,
+   `ENGINETYPE`, `NOTENGINETYPE`, `PRIORITY`, `CODE mínimo`, `CODE máximo`,
+   `CALLSIGN`, `NOTCALLSIGN`, Schengen, `ATYP`, `NOTATYP`, `ADEP`, `NOTADEP`,
+   `VIA`, `NOTVIA`, `WINGSPAN mínimo`, `WINGSPAN máximo`, `LENGTH mínimo`,
+   `LENGTH máximo`, `HEIGHT mínimo`, `HEIGHT máximo`, `MTOW mínimo`,
+   `MTOW máximo`, `Radio`, `Salida`, `Máx. aeronave`, `Rampa`,
+   `Incompatibilidades`, `HEADING`, `MANUAL`, `AREA`, `REMARKS` y `NOTREMARKS`.
 3. Marca la casilla de cada campo que quieras aplicar. Solo se aplican los
-   campos marcados; los demás se conservan. Los círculos de `USE`, `WTC` y
-   `PRIORITY` se habilitan al marcar su casilla.
+   campos marcados; los demás se conservan. Los círculos de `USE`, `WTC`,
+   `NOTWTC`, `ENGINETYPE`, `NOTENGINETYPE`, `PRIORITY`, `CODE mínimo` y
+   `CODE máximo` se habilitan al marcar su casilla. Si cambias **Máx.
+aeronave** sin marcar `CODE máximo`, se recalcula `CODE` máximo en cada stand
+   según la envergadura; si marcas `CODE máximo`, se aplica el que elijas.
 4. Pulsa **Aplicar a N stands seleccionados**. Si hay errores, se listan y no
    se guarda nada.
 
-No se pueden editar en masa el designador, la latitud, la longitud, las
-incompatibilidades ni el resto de campos que no están en el panel. La selección
-y el modo masivo se mantienen tras aplicar.
+No se pueden editar en masa el designador, la latitud, la longitud, la geometría
+`COORD`, los `BLOCKS` con umbral ni los `LIMITS`; se muestran deshabilitados en
+su sección con el valor común. La selección y el modo masivo se mantienen tras
+aplicar.
 
 ## 10. Historial, salud, restaurar y borrar
 
@@ -418,20 +546,27 @@ y el modo masivo se mantienen tras aplicar.
   cambio (fecha y motivo; máximo 20). **Restaurar** una copia consume esa copia
   y antes respalda el estado actual. El diálogo muestra también los
   **movimientos** (guardados, deshechos y restauraciones; máximo 200).
+  **Eliminar historial** (con confirmación) borra las copias y los movimientos
+  del historial sin modificar ni revertir los stands actuales.
 - **Deshacer** (o `Ctrl/Cmd+Z` fuera de los diálogos y de los campos de texto):
   restaura la copia más reciente. Se puede pulsar varias veces para retroceder
   en la historia.
 - **Salud**: muestra errores y avisos. Los **errores** (por ejemplo, rangos
   mínimos/máximos incoherentes, `PRIORITY` fuera de rango, coordenadas o radio
-  inválidos, `BLOCKS`/`LIMITS` incoherentes, designador duplicado) **bloquean la
-  exportación**. Los **avisos** (referencias a stands inexistentes, conflictos
+  inválidos, `BLOCKS`/`LIMITS` incoherentes, **stands duplicados**: dos o más
+  stands con el mismo designador, aunque tengan rampas distintas) **bloquean la
+  exportación**. El aviso de duplicado indica cuántos stands comparten el
+  designador, su rampa y que GRPlugin no admite designadores repetidos. Los **avisos** (referencias a stands inexistentes, conflictos
   de listas, posiciones duplicadas…) se muestran para que los revises. Cada
   problema tiene un botón **Editar stand**. También se avisa, sin bloquear la
   exportación, de los `BLOCKS` no recíprocos (un stand bloquea a otro y el otro
   no lo bloquea a él), de los `LIMITS` contradictorios (limitan la envergadura
   o la longitud por debajo del mínimo que admite el otro stand) y de los
   `LIMITS` mutuos (dos stands se limitan entre sí). La aplicación no mide
-  solapes entre stands.
+  solapes entre stands. En la lista, los stands con problemas de salud se marcan
+  con un borde y un degradado suave que entra desde la izquierda de la fila:
+  **rojo** si tienen un error o les faltan coordenadas, y **amarillo** si solo
+  tienen avisos. Si coinciden error y aviso, prevalece el rojo.
 - **Restaurar originales**: en la barra superior, restaura en masa los stands
   visibles los campos originales del AIP o de GRPlugin que elijas. En stands
   mixtos, la posición y las incompatibilidades se restauran solo desde el AIP.
@@ -447,7 +582,10 @@ y el modo masivo se mantienen tras aplicar.
 - Al arrancar, si no hay base local, la app la descarga y la guarda en silencio.
 - Si ya hay base local, comprueba si la FAA ha publicado una versión nueva. Si
   la hay, muestra un aviso con la fecha local y la remota:
-  - **Actualizar ahora**: descarga, analiza y sustituye la base local.
+  - **Actualizar ahora**: descarga, analiza e integra la base de la FAA en el
+    archivo único. Los códigos nuevos se añaden automáticamente. Si un código
+    ya existe con datos distintos, no se pisa: queda pendiente de revisar. Los
+    códigos eliminados y los que la FAA ya no incluye se conservan.
   - **Más tarde**: no vuelve a preguntar en esta sesión.
   - **No volver a avisar hasta la próxima versión**: guarda la versión
     pospuesta.
@@ -455,20 +593,63 @@ y el modo masivo se mantienen tras aplicar.
   `logs/aircraft-db.log`.
 - En la barra de herramientas puedes forzar la descarga con **Actualizar base
   de aeronaves** (o **Descargar base de aeronaves** si no hay base local).
+- El botón **Consultar base…** abre la consulta de la base de aeronaves:
+  - Busca por código ICAO o por nombre (fabricante y modelo), igual que el
+    buscador del campo **Máx. aeronave**.
+  - Muestra todos los datos de la aeronave seleccionada: ICAO, fabricante,
+    modelo, envergadura sin/con winglets, longitud, altura de cola, WTC ICAO,
+    WTC FAA, MTOW, velocidad de aproximación y versión de origen.
+  - **Editar** abre un formulario con los datos de la aeronave. El código ICAO
+    y la versión de origen no se cambian; un campo vacío queda como «sin dato».
+  - **Eliminar** pide confirmación y pasa la aeronave a las eliminadas. La ficha
+    se conserva en el archivo y no vuelve a aparecer al actualizar la FAA.
+  - Si la FAA trae datos distintos para un código que ya existe, el diálogo
+    muestra un aviso con el número de aeronaves pendientes y el botón **Revisar
+    datos FAA…**. Cada revisión compara la base actual con la propuesta de la FAA
+    campo a campo. **Aplicar datos FAA** guarda los datos de la FAA; **Descartar
+    datos FAA** conserva los datos actuales.
+  - **Exportar base…** guarda el archivo único completo (versión, aeronaves
+    activas, eliminadas y revisiones pendientes). El nombre propuesto es
+    `StandDeck-aeronaves-AAAA-MM-DD.json` y eliges dónde guardarlo.
+  - Si aportas el archivo exportado al proyecto, se revisan sus datos y las
+    aeronaves nuevas o corregidas se añaden al suplemento
+    `src/shared/aeronaves-especiales.ts`. El archivo local `data/aircraft-db.json`
+    es la base que cada instalación actualiza desde la FAA.
+  - Todo se guarda en el archivo único `data/aircraft-db.json`: versión FAA,
+    versión pospuesta, ediciones, aeronaves activas, eliminadas y revisiones
+    pendientes. Al leer el formato anterior, la app lo migra y borra los
+    archivos antiguos (`aircraft-db.version.json`, `aircraft-db.postponed.json` y
+    `aircraft-db.local.json`).
 - La base se usa para el buscador de **Máx. aeronave** y para calcular
   `WINGSPAN`, `LENGTH` y `HEIGHT` cuando el AIP no da metros explícitos.
-- La base de la FAA no incluye helicópteros. La app añade un suplemento de 67
-  códigos ICAO: 64 modelos de la tabla «Helicopter Data» de la FAA AC
-  150/5390-2D (diámetro del rotor, largo, alto, MTOW y WTC), los modernos H160
-  y H175 (EC75) y el Westland WG30 (WG30: rotor 13,31 m, largo 15,91 m, alto
-  4,74 m, MTOW 5.818 kg). Se fusiona al cargar la base local y después de cada
-  actualización de la FAA, sin pisar los datos de la FAA; las bases locales
-  antiguas también reciben los helicópteros sin volver a descargar.
+- La base de la FAA no incluye helicópteros ni los aviones anfibios de
+  extinción CL-215/CL-415. La app añade un suplemento único de 2230 códigos ICAO
+  en el mismo módulo (`src/shared/aeronaves-especiales.ts`):
+  - 67 helicópteros con medidas completas: 64 modelos de la tabla «Helicopter
+    Data» de la FAA AC 150/5390-2D (diámetro del rotor, largo, alto, MTOW y
+    WTC), los modernos H160 y H175 (EC75) y el Westland WG30 (WG30: rotor
+    13,31 m, largo 15,91 m, alto 4,74 m, MTOW 5.818 kg).
+  - 2 aviones anfibios: CL2T (Canadair CL-215/CL-215T) y CL4T (Canadair
+    CL-415). Datos del TCDS EASA.IM.A.643 (edición 02, 15-12-2024, validación
+    del certificado de tipo canadiense de Transport Canada) y de las fichas de
+    Viking Air/De Havilland Canada: envergadura 28,6 m; largo 19,82 m (CL2T) y
+    20,4 m con radomo (CL4T); alto 8,9 m y 8,98 m; MTOW 19.731 kg y 19.890 kg;
+    WTC M y clase FAA Large.
+  - 2161 designadores del documento ICAO Doc 8643 «Aircraft Type Designators»
+    que faltaban en la base FAA y en los dos suplementos anteriores, incluidos
+    helicópteros como NH90 o Mi-8. Se toman fabricante, modelo principal y WTC
+    de la base pública de ICAO (copia de 2026-11-13). El documento ICAO no da
+    dimensiones, MTOW ni velocidad de aproximación: esos campos quedan vacíos.
+  Se añade al archivo único cuando faltan sus códigos (primera carga, migración
+  desde el formato anterior o actualización de la app), sin pisar los datos de
+  la FAA ni volver a añadir los códigos eliminados por el usuario. Con la base
+  FAA actual (388 aviones) la barra muestra 2618 aeronaves.
 - En `MAX ACFT` solo se importa un código ICAO o una medida en metros. Se
   aceptan códigos con guion y alias habituales (`EC-145`, `H145` o `UH-72` →
   `EC45`; `S-70` o `UH-60` → `H60`; `A-109` o `AW109` → `A109`; `AW139` →
-  `A139`; `AW101` o `EH101` → `EH10`). Si el AIP da dos aeronaves, se elige la
-  de mayor tamaño según la base; el resto de textos se omite con aviso.
+  `A139`; `AW101` o `EH101` → `EH10`; `CL215` o `CL-215` → `CL2T`). Si el AIP
+  da dos aeronaves, se elige la de mayor tamaño según la base; el resto de
+  textos se omite con aviso.
 - Rellenar automáticamente el `WTC` de los stands con esta base está previsto
   para una fase posterior; mientras tanto se puede editar a mano.
 
@@ -519,6 +700,9 @@ Reglas de exportación:
 - Las coordenadas se escriben con 3 decimales en los segundos y el radio como
   entero.
 - Un `BLOCKS` con umbral sin envergadura o código es un error de exportación.
+- No se exporta si dos stands activos comparten designador (aunque tengan rampas
+  distintas): la exportación se detiene con un error. Un duplicado desactivado no
+  se exporta y no bloquea. GRPlugin nunca recibe parking con el mismo designador.
 
 ### Exportar varios aeropuertos en un archivo único
 
@@ -553,8 +737,8 @@ Reglas de exportación:
 3. El resultado muestra cada aeropuerto como **Con cambios** (con el recuento de
    campos, altas y bajas), **Sin cambios**, **Sin URL** (solo en aeropuertos
    importados sin URL recordada; carga su AIP desde URL una vez para recordarla),
-   **Sin datos** o **Error**, con el detalle. Si el AIP tiene incompatibilidades
-   condicionales no descifrables, el detalle indica cuántas se omiten.
+   **Sin datos** o **Error**, con el detalle. Si el AIP tiene textos condicionales
+   no descifrables, el detalle indica cuántos se omiten.
 4. En los aeropuertos con cambios, pulsa **Revisar**: se selecciona ese
    aeropuerto y se abre su diálogo de revisión normal para aplicar o descartar
    los cambios.
@@ -582,9 +766,7 @@ la raíz de datos.
 ```
 standdeck/
   data/
-    aircraft-db.json            base FAA de características de aeronaves
-    aircraft-db.version.json    versión local de la base FAA
-    aircraft-db.postponed.json  versión pospuesta (no volver a avisar)
+    aircraft-db.json            archivo único de la base de aeronaves (versión, pospuesta, activas, eliminadas y revisiones)
     configuracion.json          carpeta de exportación y últimas carpetas de GRPlugin y AIP
     urls-aip.json               últimas URL del AIP por aeropuerto (se conservan al eliminar)
     {ICAO}/
@@ -598,7 +780,7 @@ standdeck/
   logs/
     {ICAO}-parseo.log           cargas, importaciones, ediciones, avisos y errores
     cambios.log                 revisiones del AIP aplicadas (JSONL)
-    aircraft-db.log             eventos de la base FAA (JSONL)
+    aircraft-db.log             eventos de la base de aeronaves (JSONL), incluidas ediciones, borrados, revisiones FAA y exportaciones
 ```
 
 Las escrituras son atómicas (fichero temporal + renombrado). Para hacer una
@@ -613,6 +795,7 @@ ICAO. La exportación conjunta (`GRpluginStands-*.txt` y
 
 | Acción | Cómo |
 | ------ | ---- |
+| Añadir un stand | Botón **＋ Añadir stand** en la cabecera de la lista |
 | Editar un stand | Doble clic en la fila o en el marcador, o ✎ en la fila |
 | Seleccionar varios | `Ctrl/Cmd` + clic (añade o quita) o `Mayús` + clic (rango) |
 | Eliminar el stand seleccionado | `Supr` |
@@ -644,7 +827,7 @@ ICAO. La exportación conjunta (`GRpluginStands-*.txt` y
 | En Windows aparece el aviso «No se pueden guardar los datos junto al ejecutable portable» | La carpeta del `.exe` no admite escritura. Copia el `.exe` a una carpeta con permisos de escritura (por ejemplo, una memoria USB o Mis documentos). Mientras tanto, la app usa la carpeta normal de datos del usuario (`%APPDATA%`). |
 | Windows no muestra tus datos al cambiar de equipo | Los datos están en la carpeta `Datos` junto al `.exe`. Copia también esa carpeta; no se guardan en `%APPDATA%`. |
 | Un stand aparece como «conflicto» al recargar el AIP | Lo editaste en la app. La casilla llega desmarcada para no pisar tu cambio; márcala solo si quieres aplicar el valor del AIP. |
-| Falta un stand tras recargar el AIP | Lo eliminaste en la app y sigue en el AIP: se omite y no se vuelve a añadir. Cárgalo desde el editor o restaura una versión del historial si fue un error. |
+| Falta un stand tras recargar el AIP | Lo eliminaste en la app y sigue en el AIP: vuelve a aparecer como alta **«Eliminado previamente»** con la casilla desmarcada. Márcala y pulsa **Aplicar** para añadirlo. |
 | «No hay cambios anteriores para deshacer» | No hay copias en el historial. Los cambios guardados con cambios crean una copia antes de guardar. |
 | «El fichero … está dañado» | Un JSON de datos no se puede leer. Restaura una copia de seguridad de la carpeta de datos o elimina el aeropuerto afectado desde la app. |
 
