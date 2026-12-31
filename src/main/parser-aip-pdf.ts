@@ -13,6 +13,7 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 import type { AjusteMaxAcft, AvisoParseo, IncompatibilidadNoDescifrable, StandAIP } from '../shared/types';
 import { parsearCoordenadaDMS } from '../shared/coords';
+import { claveStand } from '../shared/emparejamiento';
 import { detectarIcaoEnTexto } from '../shared/coherencia';
 import {
   analizarIncompatibilidades,
@@ -360,14 +361,14 @@ export async function parsearAIPDesdePdf(
             ultima = null;
             continue;
           }
-          const coordenada = parsearCoordenadaDMS(textoCoord);
+          // Coordenada no válida ("-", "–"): se avisa, pero el stand se añade igualmente.
+          let coordenada = parsearCoordenadaDMS(textoCoord);
           if (coordenada === null) {
             avisos.push({
               fila: filas.length + 1,
-              mensaje: `Página ${numero} (${designador}): coordenada no válida "${textoCoord}"; se ignora la fila`,
+              mensaje: `Página ${numero} (${designador}): coordenada no válida "${textoCoord}"; se añade sin coordenadas`,
             });
-            ultima = null;
-            continue;
+            coordenada = { lat: Number.NaN, lon: Number.NaN };
           }
           const observaciones = textoDe(reparto, 'observaciones');
           const fila: FilaEnCurso = {
@@ -403,11 +404,16 @@ export async function parsearAIPDesdePdf(
   const vistos = new Set<string>();
   const conocidos = new Set(filas.map((fila) => fila.designador.toUpperCase()));
   filas.forEach((fila, indice) => {
-    const clave = fila.designador.toUpperCase();
+    const rampa = limpiarGuion(fila.rampa);
+    // La rampa especificada forma parte de la identidad: el mismo designador en
+    // rampas distintas son stands distintos; en la misma rampa es duplicado.
+    const clave = claveStand(fila.designador, rampa);
     if (vistos.has(clave)) {
       avisos.push({
         fila: indice + 1,
-        mensaje: `Fila ${indice + 1}: designador duplicado "${fila.designador}"; se conserva el primero`,
+        mensaje:
+          `Fila ${indice + 1}: designador duplicado "${fila.designador}"` +
+          `${rampa === '' ? '' : ` (rampa ${rampa})`}; se conserva el primero`,
       });
       return;
     }
@@ -433,14 +439,14 @@ export async function parsearAIPDesdePdf(
       avisos.push({
         fila: indice + 1,
         mensaje:
-          `Fila ${indice + 1} (${fila.designador}): incompatibilidad condicional no descifrable; ` +
+          `Fila ${indice + 1} (${fila.designador}): texto condicional no descifrable; ` +
           `se omite «${textoNoDescifrable}»`,
       });
     }
     const stand: StandAIP = {
       icao: codigo,
       designador: fila.designador,
-      rampa: limpiarGuion(fila.rampa),
+      rampa,
       lat: fila.lat,
       lon: fila.lon,
       salida: interpretarSalida(fila.salida),

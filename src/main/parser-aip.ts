@@ -15,6 +15,7 @@ import type {
   StandAIP,
 } from '../shared/types';
 import { parsearCoordenadaDMS } from '../shared/coords';
+import { claveStand } from '../shared/emparejamiento';
 import {
   interpretarDimensionesAip,
   interpretarUsoAip,
@@ -263,9 +264,10 @@ function separarListaIncompatibles(
 }
 
 // Analiza las observaciones de un stand:
-// - designadores: stands incompatibles que sí se pueden leer.
-// - noDescifrables: incompatibilidades condicionales o texto que no se puede
-//   descifrar como lista de stands (p. ej. "entrada si PRKG 4 está ocupado").
+// - designadores: stands incompatibles que sí se pueden leer. Un designador con
+//   una nota entre paréntesis ("7A (8)", "10A (1)") se importa igualmente.
+// - noDescifrables: texto condicional que sigue a la lista de designadores y que
+//   no se puede descifrar (p. ej. "entrada si PRKG 4 está ocupado").
 // Cada párrafo puede tener varios "INCOMP."; la traducción tras "//" se ignora.
 export function analizarIncompatibilidades(
   observaciones: string,
@@ -298,6 +300,8 @@ export function analizarIncompatibilidades(
       let segmento = parrafo.slice(posicion.fin, fin);
       const separadorBilingue = segmento.indexOf('//');
       if (separadorBilingue !== -1) segmento = segmento.slice(0, separadorBilingue);
+      // Las notas entre paréntesis ("7A (6)", "10A (1)") se quitan sin borrar
+      // el designador: el stand se importa como incompatible.
       segmento = segmento
         .replace(/\([^)]*\)/g, ' ')
         .replace(/\s+/g, ' ')
@@ -313,8 +317,8 @@ export function analizarIncompatibilidades(
   return { designadores, noDescifrables };
 }
 
-// Extrae los designadores incompatibles de la celda de observaciones. Las
-// incompatibilidades condicionales que no se pueden descifrar se omiten.
+// Extrae los designadores incompatibles de la celda de observaciones. El texto
+// condicional que sigue a la lista no se importa como designador.
 export function extraerIncompatibilidades(
   observaciones: string,
   conocidos?: ReadonlySet<string>,
@@ -422,27 +426,33 @@ function extraerStands(
     }
 
     const textoCoord = aPlano(celdas[mapa.coord] ?? '');
-    const coordenada = parsearCoordenadaDMS(textoCoord);
+    let coordenada = parsearCoordenadaDMS(textoCoord);
     if (coordenada === null) {
+      // Sin coordenada válida: se avisa, pero el stand se añade igualmente.
       avisos.push({
         fila: numeroFila,
-        mensaje: `Fila ${numeroFila} (${designador}): coordenada no válida "${textoCoord}"; se ignora la fila`,
+        mensaje: `Fila ${numeroFila} (${designador}): coordenada no válida "${textoCoord}"; se añade sin coordenadas`,
       });
-      return;
+      coordenada = { lat: Number.NaN, lon: Number.NaN };
     }
 
-    const clave = designador.toUpperCase();
+    const leer = (columna: number | undefined): string =>
+      columna === undefined ? '' : aPlano(celdas[columna] ?? '');
+    const rampa = limpiarGuion(leer(mapa.rampa));
+    // La rampa especificada forma parte de la identidad: el mismo designador en
+    // rampas distintas son stands distintos; en la misma rampa es duplicado.
+    const clave = claveStand(designador, rampa);
     if (vistos.has(clave)) {
       avisos.push({
         fila: numeroFila,
-        mensaje: `Fila ${numeroFila}: designador duplicado "${designador}"; se conserva el primero`,
+        mensaje:
+          `Fila ${numeroFila}: designador duplicado "${designador}"` +
+          `${rampa === '' ? '' : ` (rampa ${rampa})`}; se conserva el primero`,
       });
       return;
     }
     vistos.add(clave);
 
-    const leer = (columna: number | undefined): string =>
-      columna === undefined ? '' : aPlano(celdas[columna] ?? '');
     // Las observaciones conservan los saltos entre párrafos para extraer solo la
     // lista que sigue a INCOMP. (y no el texto explicativo de otros párrafos).
     const observaciones = mapa.observaciones === undefined ? '' : (celdas[mapa.observaciones] ?? '');
@@ -463,7 +473,7 @@ function extraerStands(
     stands.push({
       icao,
       designador,
-      rampa: limpiarGuion(leer(mapa.rampa)),
+      rampa,
       lat: coordenada.lat,
       lon: coordenada.lon,
       salida: interpretarSalida(leer(mapa.salida)),
@@ -486,7 +496,7 @@ function extraerStands(
       avisos.push({
         fila,
         mensaje:
-          `Fila ${fila} (${stand.designador}): incompatibilidad condicional no descifrable; ` +
+          `Fila ${fila} (${stand.designador}): texto condicional no descifrable; ` +
           `se omite «${texto}»`,
       });
     }

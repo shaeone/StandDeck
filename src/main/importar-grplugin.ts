@@ -169,7 +169,14 @@ export function previsualizarGrPlugin(
   for (const codigo of resuelto.seleccion) {
     const actuales = persistencia.cargarStands(codigo) ?? [];
     const entradas = resuelto.analisis.porIcao.get(codigo) ?? [];
-    const fusion = fusionarGrPlugin(actuales, entradas, resuelto.estrategia, () => '', db);
+    const fusion = fusionarGrPlugin(
+      actuales,
+      entradas,
+      resuelto.estrategia,
+      () => '',
+      db,
+      persistencia.designadoresVistosEnEstado(codigo),
+    );
     porIcao.push({
       icao: codigo,
       nuevos: fusion.nuevos,
@@ -214,7 +221,14 @@ export function aplicarGrPlugin(
       const previo = previos.get(codigo) ?? { stands: null, grplugin: null, globales: null };
       const actuales = previo.stands ?? [];
       const entradas = analisis.porIcao.get(codigo) ?? [];
-      const fusion = fusionarGrPlugin(actuales, entradas, estrategiaAplicada, () => randomUUID(), db);
+      const fusion = fusionarGrPlugin(
+        actuales,
+        entradas,
+        estrategiaAplicada,
+        () => randomUUID(),
+        db,
+        persistencia.designadoresVistosEnEstado(codigo),
+      );
       avisosImportacion.push(...fusion.avisos);
 
       persistencia.guardarStands(codigo, fusion.stands, `Importar GRPlugin (${estrategiaAplicada}: ${analisis.fichero})`);

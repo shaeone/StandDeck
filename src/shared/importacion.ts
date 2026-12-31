@@ -9,13 +9,10 @@ import type {
   StandAIP,
   StandGRPlugin,
 } from './types';
+import { emparejarStands } from './emparejamiento';
 
 const TOLERANCIA_POSICION = 1e-5;
 const TOLERANCIA_MEDIDA = 1e-6;
-
-function claveDesignador(designador: string): string {
-  return designador.trim().toUpperCase();
-}
 
 function formatearMedida(valor: number): string {
   const redondeado = Math.round(valor * 100) / 100;
@@ -148,12 +145,13 @@ export function incongruenciasAlImportarAip(
   aipNuevo: readonly StandAIP[],
   db: AircraftDatabase | null,
 ): IncongruenciaImportacion[] {
-  const aipPorClave = new Map(aipNuevo.map((aip) => [claveDesignador(aip.designador), aip]));
+  const pares = emparejarStands(actuales, aipNuevo);
   const resultado: IncongruenciaImportacion[] = [];
-  for (const stand of actuales) {
+  actuales.forEach((stand, indice) => {
     const gr = stand.grpluginOriginal;
-    if (gr === undefined) continue;
-    const aip = aipPorClave.get(claveDesignador(stand.designador));
+    if (gr === undefined) return;
+    const indiceAip = pares[indice] ?? -1;
+    const aip = indiceAip === -1 ? undefined : aipNuevo[indiceAip];
     if (aip === undefined) {
       resultado.push({
         designador: stand.designador,
@@ -162,10 +160,10 @@ export function incongruenciasAlImportarAip(
         grplugin: stand.designador,
         nota: 'No está en el AIP; se conserva.',
       });
-      continue;
+      return;
     }
     resultado.push(...compararAipConGrPlugin(aip, gr, db));
-  }
+  });
   return resultado;
 }
 

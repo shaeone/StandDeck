@@ -51,7 +51,7 @@ describe('combinarResultadosAip', () => {
       },
       {
         nombre: 'pdc-2.pdf',
-        stands: [stand('50', 'R-OTRA', 0)],
+        stands: [stand('50', 'R-5', 0)],
         avisos: [],
       },
     ]);
@@ -62,7 +62,31 @@ describe('combinarResultadosAip', () => {
     );
     assert.equal(resultado.stands[0]?.rampa, 'R-5');
     assert.equal(resultado.avisos.length, 1);
-    assert.match(resultado.avisos[0]?.mensaje ?? '', /duplicado "50" en pdc-2\.pdf.*pdc-1\.pdf/i);
+    assert.match(
+      resultado.avisos[0]?.mensaje ?? '',
+      /duplicado "50" \(rampa R-5\) en pdc-2\.pdf.*pdc-1\.pdf/i,
+    );
+  });
+
+  it('conserva el mismo designador si viene en rampas distintas', () => {
+    const resultado = combinarResultadosAip([
+      {
+        nombre: 'pdc-1.pdf',
+        stands: [stand('1', 'R-1', 40.47), stand('1', 'R-4', 40.48)],
+        avisos: [],
+      },
+      {
+        nombre: 'pdc-2.pdf',
+        stands: [stand('1', 'R-1', 40.47)],
+        avisos: [],
+      },
+    ]);
+    assert.deepEqual(
+      resultado.stands.map((s) => [s.designador, s.rampa]),
+      [['1', 'R-1'], ['1', 'R-4']],
+    );
+    assert.equal(resultado.avisos.length, 1);
+    assert.match(resultado.avisos[0]?.mensaje ?? '', /duplicado "1" \(rampa R-1\) en pdc-2\.pdf/);
   });
 
   it('une las incompatibilidades no descifrables de todos los documentos', () => {

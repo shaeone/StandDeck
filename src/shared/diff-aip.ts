@@ -14,9 +14,11 @@ import type {
   StandAIP,
   StandModificadoAip,
 } from './types';
-import type { AircraftDatabase } from './aircraft-db';
+import { recalcularDerivadosAlCambiarMaxAcft, type AircraftDatabase } from './aircraft-db';
+import { tieneCoordenadas } from './coords';
 import { ETIQUETA_SALIDA, valoresAipPorDefecto } from './defaults';
 import { claveDesignador, copiarStandAIP, crearStandDesdeAip } from './fusion';
+import { claveStand, distanciaMetros, emparejarStands } from './emparejamiento';
 
 export const CAMPOS_AIP: readonly CampoAip[] = [
   'rampa',
@@ -36,6 +38,9 @@ export const ETIQUETA_CAMPO_AIP: Record<CampoAip, string> = {
 
 // Diferencia de coordenadas por debajo de la cual se considera el mismo punto (~0,1 m).
 const TOLERANCIA_POSICION = 1e-6;
+// Distancia a partir de la cual un cambio de posición es un aviso desmarcado.
+export const UMBRAL_AVISO_POSICION_M = 25;
+const AVISO_POSICION_LEJANA = 'Posición a más de 25 m: verificar';
 
 type DatosAip = Pick<StandAIP, 'rampa' | 'maxAcft' | 'salida' | 'incompatibilidades' | 'lat' | 'lon'>;
 
@@ -54,13 +59,19 @@ function valorComparacion(origen: DatosAip, campo: Exclude<CampoAip, 'posicion'>
 
 // Valor tal como se muestra en la revisión (lat/lon con 6 decimales, salida con etiqueta).
 export function valorCampoAip(origen: DatosAip, campo: CampoAip): string {
-  if (campo === 'posicion') return `${origen.lat.toFixed(6)}, ${origen.lon.toFixed(6)}`;
+  if (campo === 'posicion') {
+    if (!Number.isFinite(origen.lat) || !Number.isFinite(origen.lon)) return 'Sin coordenadas';
+    return `${origen.lat.toFixed(6)}, ${origen.lon.toFixed(6)}`;
+  }
   if (campo === 'salida') return ETIQUETA_SALIDA[origen.salida];
   return valorComparacion(origen, campo);
 }
 
 function iguales(a: DatosAip, b: DatosAip, campo: CampoAip): boolean {
   if (campo === 'posicion') {
+    const aSin = !Number.isFinite(a.lat) || !Number.isFinite(a.lon);
+    const bSin = !Number.isFinite(b.lat) || !Number.isFinite(b.lon);
+    if (aSin || bSin) return aSin && bSin;
     return (
       Math.abs(a.lat - b.lat) <= TOLERANCIA_POSICION && Math.abs(a.lon - b.lon) <= TOLERANCIA_POSICION
     );
@@ -77,8 +88,9 @@ function aipPorDefecto(stand: DatosAip): DatosAip {
 // - Modificados: campos AIP de un stand existente que difieren del AIP nuevo.
 //   Sin conflicto si el valor actual coincide con el AIP anterior (o con el valor por
 //   defecto del AIP cuando no hay AIP anterior). Si el usuario lo editó, es conflicto.
-// - Altas: en el AIP nuevo y no existían (tampoco en el AIP anterior).
-// - Omitidos: estaban en el AIP anterior y no en el estado (eliminados en la app): no se re-añaden.
+// - Altas: están en el AIP nuevo y no en el estado. Si ya existieron antes
+//   (eliminados en la app), se marcan en altasPreviamenteEliminadas para
+//   ofrecerlos de nuevo sin marcar por defecto.
 // - Bajas: venían del AIP (origen 'aip' o 'mixto') y ya no están en el AIP nuevo.
 export function calcularRevisionAip(
   icao: string,
@@ -88,31 +100,70 @@ export function calcularRevisionAip(
   noDescifrables: readonly IncompatibilidadNoDescifrable[] = [],
   maxAcftAjustes: readonly AjusteMaxAcft[] = [],
   incongruencias: readonly IncongruenciaImportacion[] = [],
+  eliminadosPreviamente: ReadonlySet<string> = new Set(),
 ): RevisionAip {
-  const actualesPorClave = new Map(actuales.map((stand) => [claveDesignador(stand.designador), stand]));
-  const previosPorClave = new Map((aipPrevio ?? []).map((aip) => [claveDesignador(aip.designador), aip]));
-  const nuevosPorClave = new Map(aipNuevo.map((aip) => [claveDesignador(aip.designador), aip]));
+  // Emparejamiento por designador y rampa: la rampa especificada distingue
+  // parking con el mismo designador. Si falta la rampa (p. ej. GRPlugin), se
+  // elige la posición más cercana para no tocar el parking equivocado.
+  const paresActualNuevo = emparejarStands(actuales, aipNuevo);
+  const previos = aipPrevio ?? [];
+  const paresPrevioNuevo = emparejarStands(previos, aipNuevo);
+  const previoPorNuevo = new Map<number, StandAIP>();
+  paresPrevioNuevo.forEach((indiceNuevo, indicePrevio) => {
+    if (indiceNuevo === -1) return;
+    const previo = previos[indicePrevio];
+    if (previo !== undefined) previoPorNuevo.set(indiceNuevo, previo);
+  });
+  const nuevosEmparejados = new Set<number>();
+  paresActualNuevo.forEach((indiceNuevo) => {
+    if (indiceNuevo !== -1) nuevosEmparejados.add(indiceNuevo);
+  });
 
   const altas: StandAIP[] = [];
-  let omitidos = 0;
-  for (const [clave, aip] of nuevosPorClave) {
-    if (actualesPorClave.has(clave)) continue;
-    if (previosPorClave.has(clave)) omitidos += 1;
-    else altas.push(aip);
+  const altasPreviamenteEliminadas: string[] = [];
+  for (let indice = 0; indice < aipNuevo.length; indice += 1) {
+    if (nuevosEmparejados.has(indice)) continue;
+    const aip = aipNuevo[indice] as StandAIP;
+    altas.push(aip);
+    const clave = claveStand(aip.designador, aip.rampa);
+    if (
+      previoPorNuevo.has(indice) ||
+      eliminadosPreviamente.has(claveDesignador(aip.designador)) ||
+      eliminadosPreviamente.has(clave)
+    ) {
+      altasPreviamenteEliminadas.push(aip.designador);
+    }
   }
 
-  const bajas = actuales
-    .filter((stand) => stand.origen !== 'grplugin' && !nuevosPorClave.has(claveDesignador(stand.designador)))
-    .map((stand) => ({ id: stand.id, designador: stand.designador }));
+  const bajas: Array<{ id: string; designador: string }> = [];
+  actuales.forEach((stand, indice) => {
+    if (paresActualNuevo[indice] === -1 && stand.origen !== 'grplugin') {
+      bajas.push({ id: stand.id, designador: stand.designador });
+    }
+  });
 
   const modificados: StandModificadoAip[] = [];
-  for (const stand of actuales) {
-    const nuevo = nuevosPorClave.get(claveDesignador(stand.designador));
-    if (nuevo === undefined) continue;
-    const previo = previosPorClave.get(claveDesignador(stand.designador)) ?? null;
+  actuales.forEach((stand, indice) => {
+    const indiceNuevo = paresActualNuevo[indice] ?? -1;
+    if (indiceNuevo === -1) return;
+    const nuevo = aipNuevo[indiceNuevo] as StandAIP;
+    const previo = previoPorNuevo.get(indiceNuevo) ?? null;
     const defecto = aipPorDefecto(stand);
     const cambios: StandModificadoAip['cambios'] = [];
     for (const campo of CAMPOS_AIP) {
+      // Un parking sin coordenadas en el AIP se lista siempre para poder
+      // introducir su posición en la revisión. Si ya tenía coordenadas en la
+      // app, se protege como conflicto y no se sobrescribe por defecto.
+      if (campo === 'posicion' && !tieneCoordenadas(nuevo)) {
+        cambios.push({
+          campo,
+          etiqueta: ETIQUETA_CAMPO_AIP[campo],
+          actual: valorCampoAip(stand, campo),
+          nuevo: valorCampoAip(nuevo, campo),
+          conflicto: tieneCoordenadas(stand),
+        });
+        continue;
+      }
       // Con AIP anterior solo se listan campos que el AIP ha cambiado: si el AIP
       // mantiene el valor, una diferencia es una edición del usuario y no se toca.
       if (previo !== null && iguales(previo, nuevo, campo)) continue;
@@ -129,16 +180,37 @@ export function calcularRevisionAip(
       } else {
         conflicto = previo === null ? !iguales(stand, defecto, campo) : !iguales(stand, previo, campo);
       }
-      cambios.push({
+      let aviso: string | undefined;
+      if (
+        campo === 'posicion' &&
+        tieneCoordenadas(stand) &&
+        tieneCoordenadas(nuevo) &&
+        distanciaMetros(stand.lat, stand.lon, nuevo.lat, nuevo.lon) > UMBRAL_AVISO_POSICION_M
+      ) {
+        // Un cambio de posición grande puede ser otro parking con el mismo
+        // designador: se avisa y la casilla llega desmarcada para verificarlo.
+        conflicto = true;
+        aviso = AVISO_POSICION_LEJANA;
+      }
+      const cambio: StandModificadoAip['cambios'][number] = {
         campo,
         etiqueta: ETIQUETA_CAMPO_AIP[campo],
         actual: valorCampoAip(stand, campo),
         nuevo: valorCampoAip(nuevo, campo),
         conflicto,
+      };
+      if (aviso !== undefined) cambio.aviso = aviso;
+      cambios.push(cambio);
+    }
+    if (cambios.length > 0) {
+      modificados.push({
+        id: stand.id,
+        designador: stand.designador,
+        claveAip: claveStand(nuevo.designador, nuevo.rampa),
+        cambios,
       });
     }
-    if (cambios.length > 0) modificados.push({ id: stand.id, designador: stand.designador, cambios });
-  }
+  });
 
   return {
     icao,
@@ -146,8 +218,8 @@ export function calcularRevisionAip(
     standsActuales: actuales.length,
     modificados,
     altas,
+    altasPreviamenteEliminadas,
     bajas,
-    omitidos,
     noDescifrables: noDescifrables.map((entrada) => ({ ...entrada })),
     maxAcftAjustes: maxAcftAjustes.map((entrada) => ({ ...entrada })),
     incongruencias: incongruencias.map((entrada) => ({ ...entrada })),
@@ -170,8 +242,8 @@ export function resumirRevisionAip(revision: RevisionAip): ResumenCambiosAip {
     modificados: revision.modificados.length,
     campos: revision.modificados.reduce((suma, stand) => suma + stand.cambios.length, 0),
     altas: revision.altas.length,
+    altasPreviamenteEliminadas: revision.altasPreviamenteEliminadas.length,
     bajas: revision.bajas.length,
-    omitidos: revision.omitidos,
     noDescifrables: revision.noDescifrables.length,
     maxAcftAjustes: revision.maxAcftAjustes.length,
   };
@@ -217,21 +289,42 @@ export function aplicarSeleccionRevisionAip(
   generarId: () => string,
   db: AircraftDatabase | null = null,
 ): ResultadoAplicacionRevision {
-  const nuevosPorClave = new Map(aipNuevo.map((aip) => [claveDesignador(aip.designador), aip]));
+  const pares = emparejarStands(actuales, aipNuevo);
+  const aipEmparejados = new Set<number>();
+  pares.forEach((indiceNuevo) => {
+    if (indiceNuevo !== -1) aipEmparejados.add(indiceNuevo);
+  });
   const camposPorId = new Map(seleccion.campos.map((entrada) => [entrada.id, entrada.campos]));
   const bajasIds = new Set(seleccion.bajas);
-  const altasClaves = new Set(seleccion.altas.map((designador) => claveDesignador(designador)));
+  const altasTokens = new Set(seleccion.altas.map((valor) => valor.trim().toUpperCase()));
+  const clavesAltas = new Set(
+    aipNuevo.map((aip) => claveStand(aip.designador, aip.rampa)),
+  );
+  const cuantasAltasPorDesignador = new Map<string, number>();
+  aipNuevo.forEach((aip, indice) => {
+    if (aipEmparejados.has(indice)) return;
+    const clave = claveDesignador(aip.designador);
+    cuantasAltasPorDesignador.set(clave, (cuantasAltasPorDesignador.get(clave) ?? 0) + 1);
+  });
+  // Acepta claves de alta (designador|rampa) y, por compatibilidad, un
+  // designador suelto cuando identifica un único alta del AIP.
+  const altaSeleccionada = (aip: StandAIP): boolean => {
+    const clave = claveStand(aip.designador, aip.rampa);
+    if (altasTokens.has(clave)) return true;
+    const designador = claveDesignador(aip.designador);
+    if (!altasTokens.has(designador)) return false;
+    if (clavesAltas.has(designador)) return false;
+    return (cuantasAltasPorDesignador.get(designador) ?? 0) === 1;
+  };
 
   const resultado: Stand[] = [];
-  const presentes = new Set<string>();
   const detalle: ResultadoAplicacionRevision['detalle'] = [];
   const designadoresBajas: string[] = [];
   let aplicados = 0;
 
-  for (const stand of actuales) {
-    const clave = claveDesignador(stand.designador);
-    presentes.add(clave);
-    const aip = nuevosPorClave.get(clave);
+  actuales.forEach((stand, indice) => {
+    const indiceAip = pares[indice] ?? -1;
+    const aip = indiceAip === -1 ? undefined : aipNuevo[indiceAip];
 
     if (aip === undefined) {
       // Solo se borran bajas marcadas que de verdad no estén en el AIP; los stands
@@ -241,7 +334,7 @@ export function aplicarSeleccionRevisionAip(
       } else {
         resultado.push(stand);
       }
-      continue;
+      return;
     }
 
     const actualizado: Stand = {
@@ -263,15 +356,18 @@ export function aplicarSeleccionRevisionAip(
       aplicados += 1;
       tocado = true;
     }
-    if (tocado && actualizado.origen === 'grplugin') actualizado.origen = 'mixto';
-    resultado.push(actualizado);
-  }
+    // Si el MAX ACFT cambia (valor del AIP o editado en la revisión), se
+    // recalculan el CODE máximo y el radio con el nuevo valor.
+    const conDerivados = recalcularDerivadosAlCambiarMaxAcft(stand, actualizado, db);
+    if (tocado && conDerivados.origen === 'grplugin') conDerivados.origen = 'mixto';
+    resultado.push(conDerivados);
+  });
 
   const designadoresAltas: string[] = [];
-  for (const aip of aipNuevo) {
-    const clave = claveDesignador(aip.designador);
-    if (!altasClaves.has(clave) || presentes.has(clave)) continue;
-    presentes.add(clave);
+  for (let indice = 0; indice < aipNuevo.length; indice += 1) {
+    if (aipEmparejados.has(indice)) continue;
+    const aip = aipNuevo[indice] as StandAIP;
+    if (!altaSeleccionada(aip)) continue;
     resultado.push(crearStandDesdeAip(aip, generarId, db));
     designadoresAltas.push(aip.designador);
   }

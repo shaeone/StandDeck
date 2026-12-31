@@ -56,8 +56,18 @@ describe('parsearAIP con HTML de ejemplo (formato AIP con separadores)', () => {
   const resultado = parsearAIPDetallado(html, 'LEMD');
 
   it('encuentra la tabla PRKG entre varias tablas y extrae los stands válidos', () => {
-    assert.deepEqual(resultado.stands.map((stand) => stand.designador), ['421', '422', '423', '424']);
+    // El 426 no tiene coordenada válida: se avisa, pero también se añade.
+    assert.deepEqual(resultado.stands.map((stand) => stand.designador), [
+      '421',
+      '422',
+      '423',
+      '424',
+      '426',
+    ]);
     assert.ok(resultado.stands.every((stand) => stand.icao === 'LEMD'));
+    const sinCoordenadas = resultado.stands.find((stand) => stand.designador === '426');
+    assert.equal(Number.isFinite(sinCoordenadas?.lat ?? 0), false);
+    assert.equal(Number.isFinite(sinCoordenadas?.lon ?? 0), false);
   });
 
   it('extrae rampa, salida, aeronave máxima e incompatibilidades', () => {
@@ -92,12 +102,13 @@ describe('parsearAIP con HTML de ejemplo (formato AIP con separadores)', () => {
     assert.deepEqual(resultado.avisos.map((aviso) => aviso.fila), [5, 6, 7, 8]);
     assert.match(resultado.avisos[0]?.mensaje ?? '', /se esperaban 8 celdas y hay 4/);
     assert.match(resultado.avisos[1]?.mensaje ?? '', /426.*coordenada no válida/);
+    assert.match(resultado.avisos[1]?.mensaje ?? '', /se añade sin coordenadas/);
     assert.match(resultado.avisos[2]?.mensaje ?? '', /sin designador/);
     assert.match(resultado.avisos[3]?.mensaje ?? '', /duplicado "421"/);
   });
 
   it('parsearAIPDetallado devuelve los stands y sus avisos', () => {
-    assert.equal(parsearAIPDetallado(html, 'LEMD').stands.length, 4);
+    assert.equal(parsearAIPDetallado(html, 'LEMD').stands.length, 5);
   });
 });
 
@@ -162,6 +173,24 @@ describe('parsearAIP con HTML real del AIP de ENAIRE', () => {
     assert.deepEqual(s9?.incompatibilidades, ['89']);
     CERCA(s1?.lat ?? Number.NaN, 43 + 18 / 60 + 17.84 / 3600);
     CERCA(s1?.lon ?? Number.NaN, -(2 + 54 / 60 + 28.69 / 3600));
+  });
+});
+
+describe('parsearAIP: designador duplicado según la rampa', () => {
+  it('conserva el mismo designador en rampas distintas y descarta el duplicado de la misma rampa', () => {
+    const html = `<table><thead><tr><th>PRKG</th><th>RAMPA</th><th>COORD</th><th>SALIDA</th></tr></thead><tbody>
+      <tr><td>1</td><td></td><td>372516.63N 0055421.93W</td><td>-</td></tr>
+      <tr><td>1</td><td>R-1</td><td>372516.81N 0055402.39W</td><td>R</td></tr>
+      <tr><td>2</td><td>R-4</td><td>372516.06N 0055421.92W</td><td>-</td></tr>
+      <tr><td>2</td><td>R-4</td><td>372515.06N 0055421.92W</td><td>-</td></tr>
+    </tbody></table>`;
+    const resultado = parsearAIPDetallado(html, 'LEZL');
+    assert.deepEqual(
+      resultado.stands.map((stand) => [stand.designador, stand.rampa]),
+      [['1', ''], ['1', 'R-1'], ['2', 'R-4']],
+    );
+    assert.equal(resultado.avisos.length, 1);
+    assert.match(resultado.avisos[0]?.mensaje ?? '', /designador duplicado "2" \(rampa R-4\)/);
   });
 });
 
@@ -237,11 +266,14 @@ describe('parsearAIP: errores controlados', () => {
     assert.throws(() => parsearAIPDetallado('<table></table>', '../LEMD'), /Código de aeropuerto/);
   });
 
-  it('devuelve 0 stands (sin lanzar) si la tabla PRKG existe pero no tiene filas válidas', () => {
+  it('añade el stand sin coordenadas (con aviso) si la tabla PRKG tiene una fila con coordenada inválida', () => {
     const html = '<table><thead><tr><th>PRKG</th><th>RAMPA</th><th>COORD</th></tr></thead><tbody><tr><td>1</td><td>R1</td><td>mal</td></tr></tbody></table>';
     const resultado = parsearAIPDetallado(html, 'LEMD');
-    assert.equal(resultado.stands.length, 0);
+    assert.equal(resultado.stands.length, 1);
+    assert.equal(resultado.stands[0]?.designador, '1');
+    assert.equal(Number.isFinite(resultado.stands[0]?.lat ?? 0), false);
     assert.equal(resultado.avisos.length, 1);
+    assert.match(resultado.avisos[0]?.mensaje ?? '', /se añade sin coordenadas/);
   });
 });
 
@@ -278,7 +310,13 @@ describe('extraerIncompatibilidades', () => {
     assert.deepEqual(extraerIncompatibilidades('INCOMP 420 422'), ['420', '422']);
     assert.deepEqual(extraerIncompatibilidades('400 Hz – A/C, INCOMP. T7'), ['T7']);
     assert.deepEqual(extraerIncompatibilidades('INCOMP. 13B, 13C'), ['13B', '13C']);
+    // Una nota entre paréntesis tras el designador no excluye la incompatibilidad.
     assert.deepEqual(extraerIncompatibilidades('HEL MAX DIM 14 mINCOMP. 7D (6)'), ['7D']);
+    assert.deepEqual(extraerIncompatibilidades('INCOMP. 7A (6)'), ['7A']);
+    assert.deepEqual(extraerIncompatibilidades('INCOMP. 7A (8)'), ['7A']);
+    assert.deepEqual(extraerIncompatibilidades('INCOMP. 7A (8) (8)'), ['7A']);
+    assert.deepEqual(extraerIncompatibilidades('INCOMP. 10, 10A (1)'), ['10', '10A']);
+    assert.deepEqual(extraerIncompatibilidades('INCOMP. 06A, 06B (5)'), ['06A', '06B']);
     assert.deepEqual(extraerIncompatibilidades('INCOMP. 78\nPUSH-BACK si PRKG 8 ocupado (2)'), ['78']);
     assert.deepEqual(extraerIncompatibilidades('INCOMP. 421, 421'), ['421']);
     // Comas o guiones: "50-52" son dos stands independientes (50 y 52).
@@ -323,6 +361,25 @@ describe('analizarIncompatibilidades', () => {
       designadores: ['5', '5C'],
       noDescifrables: [],
     });
+    assert.deepEqual(analizarIncompatibilidades('INCOMP. 10, 10A (1)', new Set(['10', '10A'])), {
+      designadores: ['10', '10A'],
+      noDescifrables: [],
+    });
+    assert.deepEqual(analizarIncompatibilidades('INCOMP. 7A (6)', new Set(['7A'])), {
+      designadores: ['7A'],
+      noDescifrables: [],
+    });
+    // El designador con nota se importa y el texto condicional se avisa aparte.
+    assert.deepEqual(
+      analizarIncompatibilidades(
+        'INCOMP. 7A (8) Si realiza salida desde PRKG 7A ACFT de letra de clave D o superior.',
+        new Set(['7A']),
+      ),
+      {
+        designadores: ['7A'],
+        noDescifrables: ['Si realiza salida desde PRKG 7A ACFT de letra de clave D o superior'],
+      },
+    );
     assert.deepEqual(analizarIncompatibilidades('INCOMP. H3 MAX SPAN 18 m', new Set(['H3'])), {
       designadores: ['H3'],
       noDescifrables: [],

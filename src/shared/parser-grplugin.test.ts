@@ -180,6 +180,26 @@ describe('parsearGRPlugin', () => {
     assert.equal(resultado.errores.length, 0);
   });
 
+  it('añade un STAND sin coordenadas ni COORD con aviso', () => {
+    const texto = [
+      'STAND:LEMD:614',
+      'USE:H',
+      '',
+      'STAND:LEMD:615:N040.30.00.00:W003.34.00.00:40',
+    ].join('\n');
+    const resultado = parsearGRPlugin(texto);
+    assert.deepEqual(resultado.errores, []);
+    assert.equal(resultado.stands.length, 2);
+    const sinCoords = resultado.stands[0];
+    assert.equal(sinCoords?.designador, '614');
+    assert.equal(Number.isFinite(sinCoords?.lat ?? 0), false);
+    assert.equal(Number.isFinite(sinCoords?.lon ?? 0), false);
+    assert.equal(sinCoords?.use, 'H');
+    assert.equal(resultado.avisos.length, 1);
+    assert.match(resultado.avisos[0]?.mensaje ?? '', /sin coordenadas/i);
+    assert.equal(resultado.avisos[0]?.icao, 'LEMD');
+  });
+
   it('parsea 2 stands separados por línea en blanco y sin ella', () => {
     const texto = [
       'STAND:LEMD:615:N040.30.00.00:W003.34.00.00:40',
@@ -376,7 +396,8 @@ describe('parsearGRPlugin', () => {
       'USE:P',
     ].join('\n');
     const resultado = parsearGRPlugin(texto);
-    assert.equal(resultado.stands.length, 1);
+    // El bloque sin COORD también se añade, con un aviso.
+    assert.equal(resultado.stands.length, 2);
     const area = resultado.stands[0];
     assert.ok(area !== undefined);
     if (area === undefined) return;
@@ -385,9 +406,14 @@ describe('parsearGRPlugin', () => {
     CERCA(area.lat, 40 + 29.6666667 / 60, 1e-5);
     CERCA(area.lon, -(3 + 33.3333333 / 60), 1e-5);
     assert.equal(area.radio, 0);
-    assert.equal(resultado.errores.length, 1);
-    assert.equal(resultado.errores[0]?.linea, 7);
-    assert.match(resultado.errores[0]?.mensaje ?? '', /COORD/);
+    const sinCoord = resultado.stands[1];
+    assert.equal(sinCoord?.designador, 'SINCOORD');
+    assert.equal(Number.isFinite(sinCoord?.lat ?? 0), false);
+    assert.equal(sinCoord?.use, 'P');
+    assert.equal(resultado.errores.length, 0);
+    assert.equal(resultado.avisos.length, 1);
+    assert.equal(resultado.avisos[0]?.linea, 7);
+    assert.match(resultado.avisos[0]?.mensaje ?? '', /sin coordenadas/i);
   });
 
   it('expande GROUP_ en listas de texto y avisa si el grupo no existe', () => {

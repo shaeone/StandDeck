@@ -13,15 +13,21 @@ import type {
 import type { AircraftDatabase } from './aircraft-db';
 import {
   CAMPOS_DIMENSION,
+  codigoOaciDesdeEnvergadura,
   combinarDimensiones,
   dimensionesAipDeStandAip,
   dimensionesEfectivasDeStand,
   dimensionesVacias,
+  radioDesdeDimensiones,
+  radioVigenteDeStand,
   type Dimensiones,
 } from './aircraft-db';
-import { valoresAipPorDefecto, valoresGrPluginPorDefecto } from './defaults';
+import { RADIO_POR_DEFECTO, valoresAipPorDefecto, valoresGrPluginPorDefecto } from './defaults';
 import { copiarCamposGrPlugin, copiarStandGRPlugin } from './grplugin';
 import { cambioStand, camposCambiadosStand, compararAipConGrPlugin } from './importacion';
+import { claveDesignador } from './emparejamiento';
+
+export { claveDesignador, claveStand, emparejarStands } from './emparejamiento';
 
 // Un stand GRPlugin recién parseado junto a los campos que estaban presentes en el fichero.
 // Los campos ausentes no sobrescriben los valores existentes al fusionar.
@@ -49,11 +55,6 @@ export interface ResultadoFusionGrPlugin {
   conservarOriginales: string[];
 }
 
-// Clave para emparejar designadores entre AIP, GRPlugin y estado actual.
-export function claveDesignador(designador: string): string {
-  return designador.trim().toUpperCase();
-}
-
 export function copiarStandAIP(stand: StandAIP): StandAIP {
   return { ...stand, incompatibilidades: [...stand.incompatibilidades] };
 }
@@ -78,8 +79,11 @@ export function crearStandDesdeAip(
     maxAcft: standAip.maxAcft,
     incompatibilidades: [...standAip.incompatibilidades],
     ...valoresGrPluginPorDefecto(),
-    // Valores deducidos del AIP: USE de las observaciones y medidas en metros.
+    // Valores deducidos del AIP: USE de las observaciones, medidas en metros,
+    // CODE máximo (A-F) y radio del área circular según la envergadura máxima.
     use: standAip.use ?? '',
+    codeMax: codigoOaciDesdeEnvergadura(dimensiones.wingspanMax) ?? '',
+    radio: radioDesdeDimensiones(dimensiones) ?? RADIO_POR_DEFECTO,
     wingspanMax: dimensiones.wingspanMax,
     lengthMax: dimensiones.lengthMax,
     heightMax: dimensiones.heightMax,
@@ -96,7 +100,8 @@ export function crearStandDesdeGrPlugin(standGr: StandGRPlugin, generarId: () =>
     designador: standGr.designador,
     lat: standGr.lat,
     lon: standGr.lon,
-    radio: standGr.radio,
+    // El radio de GRPlugin se descarta: se calcula del MAX ACFT; 32 m por defecto.
+    radio: RADIO_POR_DEFECTO,
     ...valoresAipPorDefecto(),
     // Los BLOCKS sin umbral del fichero son los stands incompatibles.
     incompatibilidades: [...standGr.incompatibilidades],
@@ -279,9 +284,9 @@ function aplicarCamposGrPlugin(
   };
   const { stand: gr, presentes } = entrada;
   for (const campo of presentes) {
-    if (campo === 'radio') {
-      actualizado.radio = gr.radio;
-    } else if (!esCampoDimension(campo)) {
+    // El radio de GRPlugin se descarta: se calcula del MAX ACFT (AIP).
+    if (campo === 'radio') continue;
+    if (!esCampoDimension(campo)) {
       asignarCampoGrPlugin(actualizado, campo, gr);
     }
   }
@@ -296,6 +301,7 @@ function aplicarCamposGrPlugin(
     const incompatAip = stand.aipOriginal?.incompatibilidades ?? [];
     if (incompatAip.length === 0) actualizado.incompatibilidades = [...gr.incompatibilidades];
   }
+  actualizado.radio = radioVigenteDeStand(actualizado, db);
   return actualizado;
 }
 
@@ -314,12 +320,18 @@ export function fusionarGrPlugin(
   estrategia: EstrategiaFusion,
   generarId: () => string,
   db: AircraftDatabase | null = null,
+  eliminadosPreviamente: ReadonlySet<string> = new Set(),
 ): ResultadoFusionGrPlugin {
   const entradas = deduplicarImportados(importados);
   const avisos: AvisoParseo[] = [];
   const cambios: CambioStandImportacion[] = [];
   const incongruencias: IncongruenciaImportacion[] = [];
   const conservarOriginales: string[] = [];
+  const cambioNuevo = (designador: string): CambioStandImportacion => {
+    const cambio = cambioStand(designador, 'nuevo');
+    if (eliminadosPreviamente.has(claveDesignador(designador))) cambio.previamenteEliminado = true;
+    return cambio;
+  };
 
   if (estrategia === 'reemplazar') {
     const actualesPorClave = new Map(actuales.map((stand) => [claveDesignador(stand.designador), stand]));
@@ -332,7 +344,7 @@ export function fusionarGrPlugin(
       const nuevo = crearStandDesdeGrPlugin(entrada.stand, generarId);
       if (existente === undefined) {
         stands.push(nuevo);
-        cambios.push(cambioStand(entrada.stand.designador, 'nuevo'));
+        cambios.push(cambioNuevo(entrada.stand.designador));
         continue;
       }
       conservados.add(clave);
@@ -346,6 +358,7 @@ export function fusionarGrPlugin(
         resultado = {
           ...nuevo,
           id: existente.id,
+          ...(existente.activo !== undefined ? { activo: existente.activo } : {}),
           rampa: existente.rampa,
           maxAcft: existente.maxAcft,
           salida: existente.salida,
@@ -358,9 +371,16 @@ export function fusionarGrPlugin(
           aipOriginal: copiarStandAIP(aip),
           origen: 'mixto',
           ...dimensiones,
+          radio: radioVigenteDeStand(existente, db),
         };
       } else {
-        resultado = { ...nuevo, id: existente.id, ...dimensiones };
+        resultado = {
+          ...nuevo,
+          id: existente.id,
+          ...(existente.activo !== undefined ? { activo: existente.activo } : {}),
+          ...dimensiones,
+          radio: radioVigenteDeStand(existente, db),
+        };
       }
       stands.push(resultado);
       const campos = camposCambiadosStand(existente, resultado);
@@ -407,7 +427,7 @@ export function fusionarGrPlugin(
       porClave.set(clave, crearStandDesdeGrPlugin(entrada.stand, generarId));
       nuevos += 1;
       aplicados.push(entrada);
-      cambios.push(cambioStand(entrada.stand.designador, 'nuevo'));
+      cambios.push(cambioNuevo(entrada.stand.designador));
       continue;
     }
 

@@ -438,7 +438,10 @@ function htmlPrevisualizacion(previa: PrevisualizacionGrPlugin): string {
     const mostrados = fila.cambios.slice(0, MAX_CAMBIOS_LISTADOS);
     const items = mostrados
       .map((cambio) => {
-        const etiqueta = ETIQUETA_CAMBIO[cambio.tipo];
+        const etiqueta =
+          cambio.tipo === 'nuevo' && cambio.previamenteEliminado === true
+            ? 'Nuevo (eliminado previamente)'
+            : ETIQUETA_CAMBIO[cambio.tipo];
         const detalle = cambio.campos.length > 0 ? ` (${cambio.campos.join(', ')})` : '';
         return `<li><strong>${escaparHtml(cambio.designador)}</strong> · ${etiqueta}${escaparHtml(detalle)}</li>`;
       })

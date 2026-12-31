@@ -17,6 +17,7 @@ import { SALIDAS } from '../shared/defaults';
 import { normalizarListaDesignadores } from '../shared/designadores';
 import { aplicarSeleccionRevisionAip, contarCambios } from '../shared/diff-aip';
 import { claveDesignador, copiarStandAIP } from '../shared/fusion';
+import { claveStand, emparejarStands } from '../shared/emparejamiento';
 import { cargarAircraftDbLocal } from './aircraft-db';
 import * as persistencia from './persistencia';
 
@@ -127,6 +128,11 @@ function aplicarEdicionCampo(
       editado.incompatibilidades = normalizarListaDesignadores(valor.split(','), conocidos);
       break;
     case 'posicion': {
+      if (valor.trim() === '' || /^sin coordenadas$/i.test(valor.trim())) {
+        editado.lat = Number.NaN;
+        editado.lon = Number.NaN;
+        break;
+      }
       const partes = valor.split(',').map((parte) => parte.trim());
       const lat = Number((partes[0] ?? '').replace(',', '.'));
       const lon = Number((partes[1] ?? '').replace(',', '.'));
@@ -251,18 +257,33 @@ function sanearSeleccion(
     }
   }
 
-  // Designador canónico (el del AIP) para cada alta marcada.
-  const altasPermitidas = new Map(
-    revision.altas.map((aip) => [claveDesignador(aip.designador), aip]),
-  );
+  // Altas del AIP indexadas por clave (designador + rampa) y por designador.
+  // La clave distingue el mismo designador en rampas distintas.
+  const altasPorClave = new Map<string, StandAIP>();
+  const altasPorDesignador = new Map<string, StandAIP[]>();
+  for (const aip of revision.altas) {
+    altasPorClave.set(claveStand(aip.designador, aip.rampa), aip);
+    const designador = claveDesignador(aip.designador);
+    const lista = altasPorDesignador.get(designador) ?? [];
+    lista.push(aip);
+    altasPorDesignador.set(designador, lista);
+  }
+  const altaDeSeleccion = (valorAlta: string): StandAIP | undefined => {
+    const token = valorAlta.trim().toUpperCase();
+    const porClave = altasPorClave.get(token);
+    if (porClave !== undefined) return porClave;
+    // Compatibilidad con selecciones antiguas por designador suelto.
+    const lista = altasPorDesignador.get(claveDesignador(valorAlta));
+    return lista !== undefined && lista.length === 1 ? lista[0] : undefined;
+  };
   const altas: string[] = [];
   if (Array.isArray(objeto['altas'])) {
     for (const valorAlta of objeto['altas']) {
       if (typeof valorAlta !== 'string') continue;
-      const canonico = altasPermitidas.get(claveDesignador(valorAlta));
-      if (canonico !== undefined && !altas.includes(canonico.designador)) {
-        altas.push(canonico.designador);
-      }
+      const canonico = altaDeSeleccion(valorAlta);
+      if (canonico === undefined) continue;
+      const clave = claveStand(canonico.designador, canonico.rampa);
+      if (!altas.includes(clave)) altas.push(clave);
     }
   }
 
@@ -275,10 +296,15 @@ function sanearSeleccion(
     for (const entrada of objeto['ediciones']) {
       if (typeof entrada !== 'object' || entrada === null) continue;
       const registro = entrada as Record<string, unknown>;
+      const claveAip = typeof registro['claveAip'] === 'string' ? registro['claveAip'] : '';
       const designador = typeof registro['designador'] === 'string' ? registro['designador'] : '';
-      const clave = claveDesignador(designador);
-      const alta = altasPermitidas.get(clave);
-      if (alta === undefined || ediciones.has(clave)) continue;
+      const alta =
+        claveAip === ''
+          ? altaDeSeleccion(designador)
+          : altaDeSeleccion(claveAip) ?? altaDeSeleccion(designador);
+      if (alta === undefined) continue;
+      const clave = claveStand(alta.designador, alta.rampa);
+      if (ediciones.has(clave)) continue;
       ediciones.set(clave, aplicarEdicionAlta(alta, registro, db, conocidos));
     }
   }
@@ -287,7 +313,16 @@ function sanearSeleccion(
   // en campos que la revisión haya detectado y que estén marcados para aplicar.
   if (Array.isArray(objeto['edicionesCampos'])) {
     const modificadosPorId = new Map(revision.modificados.map((modificado) => [modificado.id, modificado]));
-    const aipPorClave = new Map(aipNuevo.map((aip) => [claveDesignador(aip.designador), aip]));
+    const aipPorClave = new Map(
+      aipNuevo.map((aip) => [claveStand(aip.designador, aip.rampa), aip]),
+    );
+    const aipPorDesignador = new Map<string, StandAIP[]>();
+    for (const aip of aipNuevo) {
+      const designador = claveDesignador(aip.designador);
+      const lista = aipPorDesignador.get(designador) ?? [];
+      lista.push(aip);
+      aipPorDesignador.set(designador, lista);
+    }
     const seleccionadosPorId = new Map(campos.map((entrada) => [entrada.id, new Set(entrada.campos)]));
     for (const entrada of objeto['edicionesCampos']) {
       if (typeof entrada !== 'object' || entrada === null) continue;
@@ -305,9 +340,13 @@ function sanearSeleccion(
       }
       const modificado = modificadosPorId.get(id);
       if (modificado === undefined) continue;
-      const original = aipPorClave.get(claveDesignador(modificado.designador));
+      let original = aipPorClave.get(modificado.claveAip);
+      if (original === undefined) {
+        const lista = aipPorDesignador.get(claveDesignador(modificado.designador));
+        if (lista !== undefined && lista.length === 1) original = lista[0];
+      }
       if (original === undefined) continue;
-      const clave = claveDesignador(original.designador);
+      const clave = claveStand(original.designador, original.rampa);
       const base = ediciones.get(clave) ?? original;
       const valor = typeof registro['valor'] === 'string' ? registro['valor'] : '';
       ediciones.set(clave, aplicarEdicionCampo(base, campoValor as CampoAip, valor, db, conocidos));
@@ -343,9 +382,23 @@ export function aplicarRevisionAip(id: string, seleccion: unknown): ResultadoRev
 
   // Las ediciones del resumen sustituyen a los datos del AIP nuevo.
   const aipAplicado = aipNuevo.map((aip) => {
-    const editado = ediciones.get(claveDesignador(aip.designador));
+    const editado = ediciones.get(claveStand(aip.designador, aip.rampa));
     return editado === undefined ? aip : editado;
   });
+
+  // Un alta sin coordenadas no se puede añadir: primero hay que dárselas a mano
+  // o con «Seleccionar en mapa» en la ventana de revisión.
+  const aipAplicadoPorClave = new Map(
+    aipNuevo.map((aip, indice) => [claveStand(aip.designador, aip.rampa), aipAplicado[indice]] as const),
+  );
+  for (const clave of seleccionSaneada.altas) {
+    const alta = aipAplicadoPorClave.get(clave);
+    if (alta !== undefined && (!Number.isFinite(alta.lat) || !Number.isFinite(alta.lon))) {
+      throw new Error(
+        `El stand ${alta.designador} no tiene coordenadas. Añádelas a mano o con «Seleccionar en mapa» antes de importarlo.`,
+      );
+    }
+  }
 
   const aplicacion = aplicarSeleccionRevisionAip(
     existentes,
@@ -359,8 +412,14 @@ export function aplicarRevisionAip(id: string, seleccion: unknown): ResultadoRev
     contarCambios(revision) - (aplicacion.aplicados + aplicacion.altas + aplicacion.bajas),
   );
 
+  // aip-original.json solo guarda los stands del AIP que sí están en el estado
+  // (altas desmarcadas no se guardan, para volver a ofrecerlas al recargar).
+  const paresEstadoAip = emparejarStands(aplicacion.stands, aipAplicado);
+  const indicesAipEnEstado = new Set(paresEstadoAip.filter((indice) => indice !== -1));
+  const aipOriginal = aipAplicado.filter((_, indice) => indicesAipEnEstado.has(indice));
+
   // Primero aip-original.json (con vuelta atrás si luego falla stands.json).
-  persistencia.guardarAipOriginal(icao, aipAplicado);
+  persistencia.guardarAipOriginal(icao, aipOriginal);
   try {
     persistencia.guardarStands(icao, aplicacion.stands, importacionInicial ? 'Importación inicial del AIP' : 'Aplicar revisión del AIP');
   } catch (error) {

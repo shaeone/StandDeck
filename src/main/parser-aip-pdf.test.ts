@@ -18,11 +18,18 @@ const CERCA = (actual: number, esperado: number, tolerancia = 1e-6): void => {
 
 // PDF mínimo válido de una página con un texto: sirve para probar el error de tabla ausente.
 function crearPdfMinimo(texto: string): Uint8Array {
-  const flujo = `BT /F1 12 Tf 20 100 Td (${texto}) Tj ET\n`;
+  return crearPdfConFlujo(`BT /F1 12 Tf 20 100 Td (${escaparPdf(texto)}) Tj ET\n`);
+}
+
+function escaparPdf(texto: string): string {
+  return texto.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+}
+
+function crearPdfConFlujo(flujo: string): Uint8Array {
   const objetos = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 400] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
     `<< /Length ${flujo.length} >>\nstream\n${flujo}endstream`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ];
@@ -39,6 +46,17 @@ function crearPdfMinimo(texto: string): Uint8Array {
   }
   salida += `trailer\n<< /Size ${objetos.length + 1} /Root 1 0 R >>\nstartxref\n${inicioXref}\n%%EOF\n`;
   return new TextEncoder().encode(salida);
+}
+
+// PDF mínimo con una tabla PRKG: cada texto se coloca en su posición.
+function crearPdfTabla(fragmentos: ReadonlyArray<{ texto: string; x: number; y: number }>): Uint8Array {
+  const flujo = fragmentos
+    .map(
+      (fragmento) =>
+        `BT /F1 10 Tf 1 0 0 1 ${fragmento.x} ${fragmento.y} Tm (${escaparPdf(fragmento.texto)}) Tj ET\n`,
+    )
+    .join('');
+  return crearPdfConFlujo(flujo);
 }
 
 describe('parsearAIPDesdePdf con los PDF reales de LEMD (PDC 1 y PDC 2)', () => {
@@ -167,6 +185,39 @@ describe('parsearAIPDesdePdf con los PDF reales de LEMD (PDC 1 y PDC 2)', () => 
     assert.equal(datos.byteLength > 0, true);
     assert.equal(primero.stands.length, segundo.stands.length);
     assert.deepEqual(primero.stands[0], segundo.stands[0]);
+  });
+});
+
+describe('parsearAIPDesdePdf: filas sin coordenada válida', () => {
+  it('añade los parking con coordenada "-" (no válida) sin coordenadas y avisa', async () => {
+    const pdf = crearPdfTabla([
+      { texto: 'PRKG', x: 20, y: 160 },
+      { texto: 'RAMPA', x: 70, y: 160 },
+      { texto: 'COORD', x: 120, y: 160 },
+      { texto: 'SALIDA', x: 200, y: 160 },
+      { texto: 'OBSERVACIONES', x: 270, y: 160 },
+      { texto: 'H0', x: 20, y: 140 },
+      { texto: 'R1', x: 70, y: 140 },
+      { texto: '-', x: 120, y: 140 },
+      { texto: 'A', x: 200, y: 140 },
+      { texto: 'INCOMP. H1', x: 270, y: 140 },
+      { texto: 'H1', x: 20, y: 120 },
+      { texto: 'R1', x: 70, y: 120 },
+      { texto: '-', x: 120, y: 120 },
+      { texto: 'R', x: 200, y: 120 },
+    ]);
+    const resultado = await parsearAIPDesdePdf(pdf, 'LEVX');
+    assert.equal(resultado.stands.length, 2);
+    const h0 = resultado.stands.find((stand) => stand.designador === 'H0');
+    const h1 = resultado.stands.find((stand) => stand.designador === 'H1');
+    assert.ok(h0 !== undefined && h1 !== undefined);
+    assert.equal(Number.isFinite(h0?.lat ?? 0), false);
+    assert.equal(Number.isFinite(h0?.lon ?? 0), false);
+    assert.equal(Number.isFinite(h1?.lat ?? 0), false);
+    assert.deepEqual(h0?.incompatibilidades, ['H1']);
+    assert.equal(resultado.avisos.length, 2, JSON.stringify(resultado.avisos));
+    assert.match(resultado.avisos[0]?.mensaje ?? '', /H0.*coordenada no válida "-".*se añade sin coordenadas/);
+    assert.match(resultado.avisos[1]?.mensaje ?? '', /H1.*coordenada no válida "-".*se añade sin coordenadas/);
   });
 });
 

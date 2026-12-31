@@ -11,7 +11,34 @@ import {
 } from './diff-aip';
 import { crearStandDesdeAip, crearStandDesdeGrPlugin } from './fusion';
 import { valoresGrPluginPorDefecto } from './defaults';
+import type { AircraftCharacteristics, AircraftDatabase } from './aircraft-db';
 import type { Stand, StandAIP, StandGRPlugin } from './types';
+
+function aeronavePrueba(
+  icaoCode: string,
+  wingspanM: number,
+  lengthM: number | null = null,
+): AircraftCharacteristics {
+  return {
+    icaoCode,
+    manufacturer: 'PRUEBA',
+    model: icaoCode,
+    wingspanM,
+    wingspanWithWingletsM: null,
+    lengthM,
+    tailHeightM: null,
+    wtcIcao: null,
+    wtcFaa: null,
+    mtowKg: null,
+    approachSpeedKt: null,
+    sourceVersion: 'prueba',
+  };
+}
+
+const DB: AircraftDatabase = {
+  A320: aeronavePrueba('A320', 35.81, 37.57),
+  A388: aeronavePrueba('A388', 79.77, 72.72),
+};
 
 let secuencia = 0;
 function id(): string {
@@ -65,7 +92,7 @@ describe('calcularRevisionAip · diff del AIP al recargar', () => {
     assert.deepEqual(revision.modificados, []);
     assert.deepEqual(revision.altas, []);
     assert.deepEqual(revision.bajas, []);
-    assert.equal(revision.omitidos, 0);
+    assert.deepEqual(revision.altasPreviamenteEliminadas, []);
     assert.equal(revision.standsAip, 2);
     assert.equal(revision.standsActuales, 2);
   });
@@ -78,8 +105,9 @@ describe('calcularRevisionAip · diff del AIP al recargar', () => {
       maxAcft: 'B738',
       salida: 'autonoma',
       incompatibilidades: ['05', '07'],
-      lat: 39.55,
-      lon: 2.73,
+      // Cambio de ~14 m: por debajo del umbral de aviso de 25 m.
+      lat: 39.5401,
+      lon: 2.7201,
     });
     const revision = calcularRevisionAip('LEPA', actuales, [nuevo], [previo]);
     assert.equal(hayCambios(revision), true);
@@ -93,7 +121,7 @@ describe('calcularRevisionAip · diff del AIP al recargar', () => {
         ['maxAcft', 'Máx. aeronave', 'A321', 'B738', false],
         ['salida', 'Salida', 'Remolcada', 'Autónoma', false],
         ['incompatibilidades', 'Incompatibilidades', '', '05, 07', false],
-        ['posicion', 'Posición', '39.540000, 2.720000', '39.550000, 2.730000', false],
+        ['posicion', 'Posición', '39.540000, 2.720000', '39.540100, 2.720100', false],
       ],
     );
   });
@@ -141,17 +169,25 @@ describe('calcularRevisionAip · diff del AIP al recargar', () => {
       ],
     );
 
-    // Si el AIP tiene otra posición, prevalece el AIP: no es conflicto y la casilla
-    // llega marcada (el stand solo venía del GRPlugin).
+    // Si el AIP tiene otra posición a más de 25 m, la casilla de posición llega
+    // desmarcada y con aviso para verificarla; el resto de campos no es conflicto.
     const otroPunto = aip('A1', { lat: 39.6, lon: 2.72, incompatibilidades: ['09'] });
     const revision2 = calcularRevisionAip('LEPA', [standGr], [otroPunto], null);
     const posicion = revision2.modificados[0]?.cambios.find((cambio) => cambio.campo === 'posicion');
-    assert.equal(posicion?.conflicto, false);
+    assert.equal(posicion?.conflicto, true);
+    assert.match(posicion?.aviso ?? '', /25 m/);
     const incompat = revision2.modificados[0]?.cambios.find((cambio) => cambio.campo === 'incompatibilidades');
     assert.equal(incompat?.conflicto, false);
+
+    // Si la posición está a menos de 25 m, prevalece el AIP y la casilla llega marcada.
+    const cerca = aip('A1', { lat: 39.5401, lon: 2.72, incompatibilidades: ['09'] });
+    const revision3 = calcularRevisionAip('LEPA', [standGr], [cerca], null);
+    const posicionCerca = revision3.modificados[0]?.cambios.find((cambio) => cambio.campo === 'posicion');
+    assert.equal(posicionCerca?.conflicto, false);
+    assert.equal(posicionCerca?.aviso, undefined);
   });
 
-  it('separa altas, omitidos (eliminados en la app) y bajas (solo lo que venía del AIP)', () => {
+  it('separa altas (incluye eliminados previos marcados) y bajas (solo lo que venía del AIP)', () => {
     const previo = [aip('02'), aip('03'), aip('04'), aip('09')];
     const mixto: Stand = { ...crearStandDesdeAip(aip('04'), id), origen: 'mixto' };
     const actuales: Stand[] = [crearStandDesdeAip(aip('02'), id), crearStandDesdeAip(aip('03'), id), mixto, crearStandDesdeGrPlugin(grplugin('G1'), id)];
@@ -161,10 +197,121 @@ describe('calcularRevisionAip · diff del AIP al recargar', () => {
     const revision = calcularRevisionAip('LEPA', actuales, nuevo, previo);
 
     assert.deepEqual(revision.modificados, []);
-    assert.deepEqual(revision.altas.map((alta) => alta.designador), ['10']);
-    assert.equal(revision.omitidos, 1);
+    assert.deepEqual(revision.altas.map((alta) => alta.designador), ['09', '10']);
+    assert.deepEqual(revision.altasPreviamenteEliminadas, ['09']);
     assert.deepEqual(revision.bajas.map((baja) => baja.designador), ['04']);
-    assert.equal(contarCambios(revision), 2);
+    assert.equal(contarCambios(revision), 3);
+    assert.equal(hayCambios(revision), true);
+  });
+
+  it('marca como eliminados previamente las altas que ya estuvieron en el estado', () => {
+    const actuales = estadoDesde(aip('02'));
+    const nuevo = [aip('02'), aip('10'), aip('11')];
+    const revision = calcularRevisionAip(
+      'LEPA',
+      actuales,
+      nuevo,
+      [aip('02')],
+      [],
+      [],
+      [],
+      new Set(['10']),
+    );
+    assert.deepEqual(revision.altas.map((alta) => alta.designador), ['10', '11']);
+    assert.deepEqual(revision.altasPreviamenteEliminadas, ['10']);
+  });
+
+  it('lista la posición de los parking sin coordenadas para poder introducirla', () => {
+    const sin = aip('20', { lat: Number.NaN, lon: Number.NaN });
+    const actuales = estadoDesde(sin);
+    const revision = calcularRevisionAip('LEPA', actuales, [sin], [sin]);
+    assert.equal(hayCambios(revision), true);
+    assert.deepEqual(camposDe(revision, '20'), ['posicion']);
+    const cambio = revision.modificados[0]?.cambios[0];
+    assert.deepEqual(
+      { campo: cambio?.campo, actual: cambio?.actual, nuevo: cambio?.nuevo, conflicto: cambio?.conflicto },
+      { campo: 'posicion', actual: 'Sin coordenadas', nuevo: 'Sin coordenadas', conflicto: false },
+    );
+
+    // Con la posición editada en la revisión, se aplica al stand.
+    const conCoordenadas = aip('20', { lat: 39.6, lon: 2.71 });
+    const resultado = aplicarSeleccionRevisionAip(
+      actuales,
+      [conCoordenadas],
+      { campos: [{ id: actuales[0]!.id, campos: ['posicion'] }], altas: [], bajas: [] },
+      id,
+    );
+    assert.equal(resultado.aplicados, 1);
+    assert.equal(resultado.stands[0]?.lat, 39.6);
+    assert.equal(resultado.stands[0]?.lon, 2.71);
+    assert.equal(resultado.stands[0]?.aipOriginal?.lat, 39.6);
+  });
+
+  it('protege las coordenadas de la app si el AIP no trae posición', () => {
+    const previo = aip('20', { lat: Number.NaN, lon: Number.NaN });
+    const actuales = estadoDesde(previo);
+    actuales[0]!.lat = 39.6;
+    actuales[0]!.lon = 2.71;
+    const revision = calcularRevisionAip('LEPA', actuales, [previo], [previo]);
+    const cambio = revision.modificados[0]?.cambios[0];
+    assert.equal(cambio?.campo, 'posicion');
+    assert.equal(cambio?.actual, '39.600000, 2.710000');
+    assert.equal(cambio?.nuevo, 'Sin coordenadas');
+    assert.equal(cambio?.conflicto, true);
+
+    // Sin marcar la posición se conservan las coordenadas de la app.
+    const resultado = aplicarSeleccionRevisionAip(
+      actuales,
+      [previo],
+      { campos: [], altas: [], bajas: [] },
+      id,
+    );
+    assert.equal(resultado.stands[0]?.lat, 39.6);
+    assert.equal(resultado.stands[0]?.lon, 2.71);
+  });
+
+  it('empareja por rampa si viene especificada y elige la posición más cercana si falta', () => {
+    // Mismo designador en dos rampas (como en LEZL): el stand de R-1 no se toca
+    // con la posición del stand de la otra rampa.
+    const enR1 = aip('1', { rampa: 'R-1', lat: 37.418, lon: -5.893 });
+    const enR4 = aip('1', { rampa: 'R-4', lat: 37.417, lon: -5.894 });
+    const actualR1 = crearStandDesdeAip(enR1, id);
+    const revision = calcularRevisionAip('LEZL', [actualR1], [enR4, enR1], [enR1, enR4]);
+    assert.deepEqual(revision.modificados, []);
+    assert.deepEqual(revision.bajas, []);
+    assert.deepEqual(revision.altas.map((alta) => [alta.designador, alta.rampa]), [['1', 'R-4']]);
+
+    // Un stand de GRPlugin sin rampa elige la posición más cercana (R-1), no la
+    // primera del AIP que comparte designador.
+    const gr = crearStandDesdeGrPlugin(
+      grplugin('1', { lat: 37.418, lon: -5.893 }),
+      id,
+    );
+    const revisionGr = calcularRevisionAip('LEZL', [gr], [enR4, enR1], null);
+    const cambios = revisionGr.modificados[0]?.cambios ?? [];
+    assert.equal(cambios.some((cambio) => cambio.campo === 'posicion'), false);
+    assert.equal(cambios.find((cambio) => cambio.campo === 'rampa')?.nuevo, 'R-1');
+    assert.deepEqual(revisionGr.altas.map((alta) => alta.rampa), ['R-4']);
+  });
+
+  it('una posición a más de 25 m es conflicto con aviso y no se aplica por defecto', () => {
+    const previo = aip('02');
+    const actual = crearStandDesdeAip(previo, id);
+    // El AIP mueve la posición más de 25 m (~111 m).
+    const nuevo = aip('02', { lat: 39.541, lon: 2.72 });
+    const revision = calcularRevisionAip('LEPA', [actual], [nuevo], [previo]);
+    const cambio = revision.modificados[0]?.cambios.find((entrada) => entrada.campo === 'posicion');
+    assert.equal(cambio?.conflicto, true);
+    assert.match(cambio?.aviso ?? '', /25 m/);
+    // Sin marcar la posición se conserva la posición actual.
+    const resultado = aplicarSeleccionRevisionAip(
+      [actual],
+      [nuevo],
+      { campos: [], altas: [], bajas: [] },
+      id,
+    );
+    assert.equal(resultado.stands[0]?.lat, 39.54);
+    assert.equal(resultado.stands[0]?.lon, 2.72);
   });
 
   it('ignora diferencias de posición por debajo de la tolerancia', () => {
@@ -285,6 +432,59 @@ describe('aplicarSeleccionRevisionAip · aplicar solo lo marcado', () => {
     assert.equal(resultado.altas, 1);
     assert.deepEqual(resultado.detalle, []);
     assert.equal(resultado.stands.length, 2);
+  });
+
+  it('al cambiar MAX ACFT recalcula CODE máximo en stands existentes y altas', () => {
+    // Revisión con medidas en metros: C (30 m) → E (55 m).
+    const previo = aip('02', { maxAcft: '30 m', wingspanM: 30 });
+    const actual = crearStandDesdeAip(previo, id);
+    assert.equal(actual.codeMax, 'C');
+    const nuevo = aip('02', { maxAcft: '55 m', wingspanM: 55 });
+    const revision = calcularRevisionAip('LEPA', [actual], [nuevo], [previo]);
+    assert.ok(camposDe(revision, '02').includes('maxAcft'));
+    const aplicado = aplicarSeleccionRevisionAip(
+      [actual],
+      [nuevo],
+      { campos: [{ id: actual.id, campos: ['maxAcft'] }], altas: [], bajas: [] },
+      id,
+    );
+    assert.equal(aplicado.stands[0]?.maxAcft, '55 m');
+    assert.equal(aplicado.stands[0]?.codeMax, 'E');
+
+    // Edición del MAX ACFT en la revisión con base FAA: A320 (C) → A388 (F).
+    const previoICAO = aip('03', { maxAcft: 'A320' });
+    const actualICAO = crearStandDesdeAip(previoICAO, id, DB);
+    assert.equal(actualICAO.codeMax, 'C');
+    assert.equal(actualICAO.radio, 26);
+    const editado = aip('03', { maxAcft: 'A388' });
+    const revisionICAO = calcularRevisionAip(
+      'LEPA',
+      [actualICAO],
+      [aip('03', { maxAcft: 'A388' })],
+      [previoICAO],
+    );
+    assert.ok(camposDe(revisionICAO, '03').includes('maxAcft'));
+    const aplicadoICAO = aplicarSeleccionRevisionAip(
+      [actualICAO],
+      [editado],
+      { campos: [{ id: actualICAO.id, campos: ['maxAcft'] }], altas: [], bajas: [] },
+      id,
+      DB,
+    );
+    assert.equal(aplicadoICAO.stands[0]?.maxAcft, 'A388');
+    assert.equal(aplicadoICAO.stands[0]?.codeMax, 'F');
+    assert.equal(aplicadoICAO.stands[0]?.radio, 54);
+
+    // Altas: un stand nuevo con MAX ACFT A388 recibe CODE F y radio 54 m.
+    const alta = aplicarSeleccionRevisionAip(
+      [],
+      [aip('10', { maxAcft: 'A388' })],
+      { campos: [], altas: ['10'], bajas: [] },
+      id,
+      DB,
+    );
+    assert.equal(alta.stands[0]?.codeMax, 'F');
+    assert.equal(alta.stands[0]?.radio, 54);
   });
 });
 

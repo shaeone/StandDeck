@@ -37,6 +37,10 @@ export async function exportarAeropuerto(
       `No hay stands guardados para ${codigo}. Carga el AIP o importa un GRPlugin antes de exportar.`,
     );
   }
+  const activos = stands.filter((stand) => stand.activo !== false);
+  if (activos.length === 0) {
+    throw new Error(`No hay stands activos para exportar en ${codigo}. Activa al menos un stand.`);
+  }
 
   const carpetaExportacion = await resolverCarpetaExportacion(ventana);
   if (carpetaExportacion === null) return null;
@@ -45,7 +49,7 @@ export async function exportarAeropuerto(
     const globales = persistencia.cargarGrpluginGlobal(codigo);
     // WINGSPAN, LENGTH y HEIGHT en metros: valor mayor entre AIP y GRPlugin,
     // redondeado al alza a metros enteros.
-    const standsExportar = prepararStandsParaExportar(stands, cargarAircraftDbLocal());
+    const standsExportar = prepararStandsParaExportar(activos, cargarAircraftDbLocal());
     const contenido = exportarStandsGRPlugin(
       codigo,
       standsExportar,
@@ -54,8 +58,10 @@ export async function exportarAeropuerto(
     const ruta = persistencia.guardarExport(carpetaExportacion, codigo, contenido);
     const rutaLatest = persistencia.rutaExportLatest(carpetaExportacion, codigo);
     const fichero = path.basename(ruta);
+    const desactivados = stands.length - activos.length;
     persistencia.registrarLogParseo(codigo, [
-      `Exportación GRPlugin: ${stands.length} stands en ${fichero}.`,
+      `Exportación GRPlugin: ${activos.length} stands en ${fichero}.` +
+        (desactivados > 0 ? ` ${desactivados} desactivados no se exportan.` : ''),
     ]);
     return {
       icao: codigo,
@@ -63,7 +69,7 @@ export async function exportarAeropuerto(
       ruta,
       rutaLatest,
       carpetaExportacion,
-      stands: stands.length,
+      stands: activos.length,
     };
   } catch (error) {
     const mensaje = `No se pudo exportar ${codigo} a GRPlugin: ${mensajeDeError(error)}`;
@@ -96,11 +102,22 @@ export function listarAeropuertosExportables(): AeropuertoExportable[] {
       }
       continue;
     }
+    const activos = stands.filter((stand) => stand.activo !== false);
+    if (activos.length === 0) {
+      resultado.push({
+        icao: aeropuerto.icao,
+        nombre: aeropuerto.nombre,
+        fir: aeropuerto.fir,
+        stands: 0,
+        problema: problema ?? 'Sin stands activos para exportar',
+      });
+      continue;
+    }
     resultado.push({
       icao: aeropuerto.icao,
       nombre: aeropuerto.nombre,
       fir: aeropuerto.fir,
-      stands: stands.length,
+      stands: activos.length,
       problema,
     });
   }
@@ -125,7 +142,11 @@ export async function exportarVariosAeropuertos(
       if (stands === null || stands.length === 0) {
         throw new Error(`No hay stands guardados para ${codigo}.`);
       }
-      const errores = analizarSalud(stands).filter((problema) => problema.severidad === 'error');
+      const activos = stands.filter((stand) => stand.activo !== false);
+      if (activos.length === 0) {
+        throw new Error(`No hay stands activos para exportar en ${codigo}.`);
+      }
+      const errores = analizarSalud(activos).filter((problema) => problema.severidad === 'error');
       if (errores.length > 0) {
         const primero = errores[0];
         throw new Error(
@@ -134,7 +155,7 @@ export async function exportarVariosAeropuertos(
         );
       }
       const globales = persistencia.cargarGrpluginGlobal(codigo);
-      const preparados = prepararStandsParaExportar(stands, db);
+      const preparados = prepararStandsParaExportar(activos, db);
       aeropuertos.push({ icao: codigo, stands: preparados, globales: globales ?? undefined });
       totalStands += preparados.length;
     }

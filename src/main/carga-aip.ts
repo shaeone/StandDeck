@@ -224,8 +224,8 @@ function procesarCargaAip(
       ? ''
       : ` ${totalNoDescifrables} ${
           totalNoDescifrables === 1
-            ? 'incompatibilidad condicional no descifrable omitida'
-            : 'incompatibilidades condicionales no descifrables omitidas'
+            ? 'texto condicional no descifrable omitido'
+            : 'textos condicionales no descifrables omitidos'
         }.`;
   const totalAjustesMaxAcft = parseo.maxAcftAjustes.length;
   const notaMaxAcft =
@@ -274,21 +274,22 @@ function procesarCargaAip(
       };
     }
 
-    // Medidas comunes: ancho, largo y alto del AIP se escriben en los campos
-    // GRPlugin de los stands existentes con el valor mayor y aviso si difieren.
+    // Medidas comunes, CODE máximo y radio: ancho, largo y alto del AIP se
+    // escriben en los campos GRPlugin de los stands existentes; CODE máximo y
+    // radio se deducen del AIP; se avisa si las medidas difieren de lo que ya había.
     const db = cargarAircraftDbLocal();
     const medidas = fusionarDimensionesAipEnStands(existentes, parseo.stands, db);
     const avisosMedidas: AvisoParseo[] = medidas.avisos.map((mensaje) => ({ icao: codigo, mensaje }));
     const standsActuales = medidas.stands;
     if (medidas.modificados > 0) {
-      persistencia.guardarStands(codigo, standsActuales, 'Medidas del AIP → GRPlugin');
+      persistencia.guardarStands(codigo, standsActuales, 'Medidas, CODE máximo y radio del AIP → GRPlugin');
     }
     const avisosLog = [...parseo.avisos, ...avisosMedidas];
     const notaMedidas = medidas.modificados > 0
-      ? [`Medidas de ancho, largo y alto del AIP escritas en los campos GRPlugin de ${medidas.modificados} stands.`]
+      ? [`Medidas de ancho, largo y alto, CODE máximo y radio del AIP escritos en ${medidas.modificados} stands.`]
       : [];
     const notaMedidasTexto = avisosMedidas.length > 0 || medidas.modificados > 0
-      ? ` Medidas de ancho, largo y alto revisadas: ${medidas.modificados} stands con cambios, ${avisosMedidas.length} diferencias notificadas.`
+      ? ` Medidas de ancho, largo y alto, CODE máximo y radio revisados: ${medidas.modificados} stands con cambios, ${avisosMedidas.length} diferencias notificadas.`
       : '';
 
     const incongruencias = incongruenciasAlImportarAip(standsActuales, parseo.stands, db);
@@ -299,6 +300,7 @@ function procesarCargaAip(
           ? ' 1 incongruencia entre el AIP y el GRPlugin (prevalece el AIP).'
           : ` ${incongruencias.length} incongruencias entre el AIP y el GRPlugin (prevalece el AIP).`;
     const aipPrevio = persistencia.cargarAipOriginal(codigo);
+    const eliminadosPreviamente = persistencia.designadoresVistosEnEstado(codigo);
     const revision = calcularRevisionAip(
       codigo,
       standsActuales,
@@ -307,6 +309,7 @@ function procesarCargaAip(
       parseo.noDescifrables,
       parseo.maxAcftAjustes,
       incongruencias,
+      eliminadosPreviamente,
     );
     if (!hayCambios(revision)) {
       // Sin cambios: el AIP nuevo pasa a ser el original de referencia.
@@ -358,8 +361,9 @@ function procesarCargaAip(
       codigo,
       lineasDeLog(cabecera, resumen, avisosLog, [
         `Recarga pendiente de revisión (el AIP tiene ${parseo.stands.length} stands): ` +
-          `${revision.modificados.length} modificados (${camposCambiados} campos), ${revision.altas.length} nuevos, ` +
-          `${revision.bajas.length} desaparecidos, ${revision.omitidos} omitidos. No se modifica el resto de stands.json.${notaNoDescifrables}`,
+          `${revision.modificados.length} modificados (${camposCambiados} campos), ${revision.altas.length} nuevos ` +
+          `(${revision.altasPreviamenteEliminadas.length} eliminados previamente), ` +
+          `${revision.bajas.length} desaparecidos. No se modifica el resto de stands.json.${notaNoDescifrables}`,
         rutasPendientes.length === 1
           ? `Documento guardado en ${rutasPendientes[0]}.`
           : `Documentos guardados en ${rutasPendientes.join(', ')}.`,
@@ -416,8 +420,8 @@ function procesarCargaAip(
     standsActuales: 0,
     modificados: [],
     altas: parseo.stands,
+    altasPreviamenteEliminadas: [],
     bajas: [],
-    omitidos: 0,
     noDescifrables: [...parseo.noDescifrables],
     maxAcftAjustes: [...parseo.maxAcftAjustes],
     incongruencias: [],

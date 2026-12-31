@@ -490,19 +490,20 @@ export function parsearGRPlugin(texto: string): ResultadoParserGRPlugin {
     if (!Number.isFinite(stand.lat) || !Number.isFinite(stand.lon)) {
       // STAND de la versión 2: el centro es la media de los vértices COORD.
       if (stand.coord.length === 0) {
-        error(
+        // Sin coordenadas ni COORD: se avisa, pero el stand se añade igualmente.
+        aviso(
           bloque.lineaStand,
-          `STAND sin coordenadas ni líneas COORD; se ignora el bloque ${stand.designador}`,
+          `STAND sin coordenadas ni líneas COORD; se añade sin coordenadas ${stand.designador}`,
           stand.icao,
         );
-        return;
+      } else {
+        const suma = stand.coord.reduce(
+          (acumulado, punto) => ({ lat: acumulado.lat + punto.lat, lon: acumulado.lon + punto.lon }),
+          { lat: 0, lon: 0 },
+        );
+        stand.lat = Math.round((suma.lat / stand.coord.length) * 1e7) / 1e7;
+        stand.lon = Math.round((suma.lon / stand.coord.length) * 1e7) / 1e7;
       }
-      const suma = stand.coord.reduce(
-        (acumulado, punto) => ({ lat: acumulado.lat + punto.lat, lon: acumulado.lon + punto.lon }),
-        { lat: 0, lon: 0 },
-      );
-      stand.lat = Math.round((suma.lat / stand.coord.length) * 1e7) / 1e7;
-      stand.lon = Math.round((suma.lon / stand.coord.length) * 1e7) / 1e7;
     }
     ctx.stands.push(stand);
     ctx.presentes.push([...bloque.presentes]);

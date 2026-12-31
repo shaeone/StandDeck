@@ -9,16 +9,14 @@
 //   data/{ICAO}/aip-url.json           formato anterior de las URL del AIP (se migra al leer)
 //   data/{ICAO}/historial/*.json       copias automáticas anteriores a cada guardado
 //   data/{ICAO}/historial-movimientos.json  histórico de guardados, deshechos y restauraciones
-//   data/aircraft-db.json              base de datos FAA de características de aeronaves
-//   data/aircraft-db.version.json      versión (fecha FAA, URL, ETag) de aircraft-db.json
-//   data/aircraft-db.postponed.json    versión que el usuario pospuso (no volver a avisar)
+//   data/aircraft-db.json              archivo único de la base de aeronaves: versión FAA, versión pospuesta, aeronaves activas, eliminadas y revisiones pendientes
 //   cache/{ICAO}-aip-raw.html          último HTML de AIP cargado
 //   cache/{ICAO}-aip-raw.pdf           último PDF de AIP cargado
 //   cache/{ICAO}-aip-pendiente.html    HTML de una recarga pendiente de revisión
 //   cache/{ICAO}-aip-pendiente.pdf     PDF de una recarga pendiente de revisión
 //   logs/{ICAO}-parseo.log             trazas de carga y errores
 //   logs/cambios.log                   JSONL de aplicaciones de diff
-//   logs/aircraft-db.log               JSONL de descargas, comprobaciones y errores de la base FAA
+//   logs/aircraft-db.log               JSONL de descargas, comprobaciones, actualizaciones, revisiones y errores de la base de aeronaves
 //
 // Las escrituras son atómicas: se escribe en *.tmp y después se renombra.
 import { app, shell } from 'electron';
@@ -859,12 +857,85 @@ export function guardarAipOriginal(icao: string, stands: StandAIP[]): void {
   escribirAtomico(rutaFichero(codigo, 'aip-original.json'), `${JSON.stringify(stands, null, 2)}\n`, codigo);
 }
 
+// Designadores que aparecen en las copias del historial (estuvieron alguna vez
+// en el estado guardado del aeropuerto). Una baja hecha en la app deja una copia
+// con el stand antes de borrarlo.
+function designadoresEnHistorial(codigo: string): Set<string> {
+  const vistos = new Set<string>();
+  try {
+    const carpeta = rutaCarpetaHistorial(codigo);
+    if (!fs.existsSync(carpeta)) return vistos;
+    for (const nombre of fs.readdirSync(carpeta)) {
+      if (!nombre.endsWith('.json')) continue;
+      try {
+        const datos = JSON.parse(fs.readFileSync(path.join(carpeta, nombre), 'utf8')) as unknown;
+        if (typeof datos !== 'object' || datos === null) continue;
+        const stands = (datos as Record<string, unknown>)['stands'];
+        if (!Array.isArray(stands)) continue;
+        for (const stand of stands) {
+          if (typeof stand !== 'object' || stand === null) continue;
+          const designador = (stand as Record<string, unknown>)['designador'];
+          if (typeof designador === 'string' && designador.trim() !== '') {
+            vistos.add(designador.trim().toUpperCase());
+          }
+        }
+      } catch {
+        // Una copia dañada no impide revisar las demás.
+      }
+    }
+  } catch {
+    // Sin historial disponible.
+  }
+  return vistos;
+}
+
+// Designadores de altas aplicadas del AIP según logs/cambios.log.
+function designadoresAltaEnCambios(codigo: string): Set<string> {
+  const vistos = new Set<string>();
+  try {
+    const ruta = path.join(rutaRaizDatos(), 'logs', 'cambios.log');
+    if (!fs.existsSync(ruta)) return vistos;
+    for (const linea of fs.readFileSync(ruta, 'utf8').split('\n')) {
+      if (linea.trim() === '') continue;
+      try {
+        const registro = JSON.parse(linea) as unknown;
+        if (typeof registro !== 'object' || registro === null) continue;
+        const objeto = registro as Record<string, unknown>;
+        if (typeof objeto['icao'] !== 'string' || objeto['icao'].toUpperCase() !== codigo) continue;
+        const altas = objeto['altas'];
+        if (!Array.isArray(altas)) continue;
+        for (const designador of altas) {
+          if (typeof designador === 'string' && designador.trim() !== '') {
+            vistos.add(designador.trim().toUpperCase());
+          }
+        }
+      } catch {
+        // Una línea dañada no impide revisar las demás.
+      }
+    }
+  } catch {
+    // Sin log de cambios disponible.
+  }
+  return vistos;
+}
+
+// Designadores que alguna vez estuvieron en el estado del aeropuerto, según el
+// historial o las altas aplicadas del AIP. Sirve para indicar que un alta ya
+// existió y se eliminó en la app.
+export function designadoresVistosEnEstado(icao: string): Set<string> {
+  const codigo = normalizarIcao(icao);
+  return new Set([...designadoresEnHistorial(codigo), ...designadoresAltaEnCambios(codigo)]);
+}
+
 export function cargarAipOriginal(icao: string): StandAIP[] | null {
   const codigo = normalizarIcao(icao);
   const stands = leerArray<StandAIP>(rutaFichero(codigo, 'aip-original.json'), `aip-original.json de ${codigo}`);
   if (stands === null) return null;
   const conocidos = new Set(stands.map((stand) => stand.designador.toUpperCase()));
   for (const stand of stands) {
+    // Un stand AIP sin coordenadas se guarda con null en JSON; en memoria usa NaN.
+    if (typeof stand.lat !== 'number' || !Number.isFinite(stand.lat)) stand.lat = Number.NaN;
+    if (typeof stand.lon !== 'number' || !Number.isFinite(stand.lon)) stand.lon = Number.NaN;
     stand.incompatibilidades = normalizarListaDesignadores(
       Array.isArray(stand.incompatibilidades) ? stand.incompatibilidades : [],
       conocidos,

@@ -74,14 +74,16 @@ export async function comprobarAipTodos(): Promise<ResultadoComprobacionAipTodos
         persistencia.cargarAipOriginal(codigo),
         descarga.parseo.noDescifrables,
         descarga.parseo.maxAcftAjustes,
+        [],
+        persistencia.designadoresVistosEnEstado(codigo),
       );
       const cambios = resumirRevisionAip(revision);
       const notaNoDescifrables =
         cambios.noDescifrables === 0
           ? ''
           : cambios.noDescifrables === 1
-            ? '; 1 incompatibilidad condicional no descifrable omitida'
-            : `; ${cambios.noDescifrables} incompatibilidades condicionales no descifrables omitidas`;
+            ? '; 1 texto condicional no descifrable omitido'
+            : `; ${cambios.noDescifrables} textos condicionales no descifrables omitidos`;
       const notaMaxAcft =
         cambios.maxAcftAjustes === 0
           ? ''

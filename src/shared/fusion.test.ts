@@ -106,6 +106,8 @@ describe('crearStandDesdeAip', () => {
     assert.equal(stand.aipOriginal?.wingspanM, 23.5);
     assert.equal(stand.aipOriginal?.lengthM, 19.5);
     assert.equal(stand.aipOriginal?.heightM, 8);
+    // Radio del círculo que contiene la aeronave: √(23.5² + 19.5²) / 2 → 16 m.
+    assert.equal(stand.radio, 16);
   });
 });
 
@@ -120,6 +122,7 @@ describe('fusionarGrPlugin · estrategia fusionar', () => {
     base.priority = 3;
     base.lengthMax = 70.5;
     base.remarks = [['VIP']];
+    base.radio = 45;
     const actuales: Stand[] = [base];
 
     const importado = gr614({
@@ -156,7 +159,8 @@ describe('fusionarGrPlugin · estrategia fusionar', () => {
     assert.equal(fusionado.use, 'H');
     assert.equal(fusionado.wingspanMin, 15);
     assert.equal(fusionado.wingspanMax, 79.8);
-    assert.equal(fusionado.radio, 40);
+    // El radio del fichero GRPlugin (40 m) se descarta y se conserva el manual.
+    assert.equal(fusionado.radio, 45);
     assert.equal(fusionado.schengen, 'schengen');
     assert.deepEqual(fusionado.blocks, [{ stands: ['615'], wingspan: 'C', length: 45 }]);
     assert.equal(fusionado.manual, true);
@@ -228,7 +232,8 @@ describe('fusionarGrPlugin · estrategia fusionar', () => {
     assert.equal(creado?.aipOriginal, undefined);
     assert.deepEqual(creado?.grpluginOriginal, nuevo);
     assert.equal(creado?.use, 'PB');
-    assert.equal(creado?.radio, 18);
+    // El radio de GRPlugin (18 m) se descarta: 32 m por defecto.
+    assert.equal(creado?.radio, 32);
     assert.equal(creado?.wtc, '');
     assert.deepEqual(creado?.blocks, []);
     assert.deepEqual(creado?.limits, [
@@ -329,7 +334,8 @@ describe('fusionarGrPlugin · estrategia fusionar', () => {
     );
     assert.equal(resultado.stands.length, 1);
     assert.equal(resultado.stands[0]?.use, 'H');
-    assert.equal(resultado.stands[0]?.radio, 25);
+    // Gana el último bloque, pero su radio (25 m) se descarta: 32 m por defecto.
+    assert.equal(resultado.stands[0]?.radio, 32);
   });
 });
 
@@ -358,6 +364,38 @@ describe('fusionarGrPlugin · solo-nuevos y reemplazar', () => {
     assert.equal(conservado?.grpluginOriginal, undefined);
   });
 
+  it('marca como eliminados previamente los stands nuevos que ya estuvieron en el estado', () => {
+    const ids = generadorIds();
+    const resultado = fusionarGrPlugin(
+      [],
+      [
+        entrada(gr614({ designador: '700' }), ['radio']),
+        entrada(gr614({ designador: '701' }), ['radio']),
+      ],
+      'solo-nuevos',
+      ids,
+      null,
+      new Set(['700']),
+    );
+    const cambio700 = resultado.cambios.find((cambio) => cambio.designador === '700');
+    const cambio701 = resultado.cambios.find((cambio) => cambio.designador === '701');
+    assert.equal(cambio700?.tipo, 'nuevo');
+    assert.equal(cambio700?.previamenteEliminado, true);
+    assert.equal(cambio701?.previamenteEliminado, undefined);
+  });
+
+  it('reemplazar conserva el estado activo o desactivado del stand existente', () => {
+    const ids = generadorIds();
+    const existente: Stand = { ...crearStandDesdeAip(AIP_614, ids), activo: false };
+    const resultado = fusionarGrPlugin(
+      [existente],
+      [entrada(gr614({ use: 'H' }), ['radio', 'use'])],
+      'reemplazar',
+      ids,
+    );
+    assert.equal(resultado.stands[0]?.activo, false);
+  });
+
   it('reemplazar conserva los datos AIP y, si las medidas difieren, prevalece el AIP', () => {
     const ids = generadorIds();
     const existente = crearStandDesdeAip({ ...AIP_614, wingspanM: 36, lengthM: 40, heightM: 12 }, ids);
@@ -379,6 +417,8 @@ describe('fusionarGrPlugin · solo-nuevos y reemplazar', () => {
     assert.equal(reemplazado?.wingspanMax, 36);
     assert.equal(reemplazado?.lengthMax, 40);
     assert.equal(reemplazado?.heightMax, 12);
+    // Radio calculado del AIP: √(36² + 40²) / 2 → 27 m; no el del GRPlugin.
+    assert.equal(reemplazado?.radio, 27);
     assert.equal(resultado.avisos.length, 3);
     assert.match(
       resultado.avisos.map((aviso) => aviso.mensaje).join('\n'),
