@@ -1,47 +1,102 @@
 // Edición masiva (Fase 4): aplica cambios de campos comunes a varios stands a la vez.
 // Módulo puro: no toca disco ni interfaz; la app lo usa antes de guardar.
-import type { RestriccionSchengen, Salida, Stand } from './types';
+import type { Heading, RestriccionSchengen, Salida, Stand } from './types';
+import {
+  recalcularCodigoMaximoAlCambiarMaxAcft,
+  type AircraftDatabase,
+} from './aircraft-db';
 import {
   CATEGORIAS_WTC,
+  CODIGOS_OACI,
   PRIORIDAD_MAXIMA,
   PRIORIDAD_MINIMA,
   RESTRICCIONES_SCHENGEN,
   SALIDAS,
+  TIPOS_MOTOR,
   USOS,
 } from './defaults';
+import { normalizarListaDesignadores } from './designadores';
 
 // Campos que se pueden cambiar en modo masivo. Los nombres son los del modelo
-// actual (schengen, notAdep, wingspanMax, lengthMax).
+// actual (schengen, notAdep, wingspanMax, lengthMax, codeMin, codeMax...).
 export const CAMPOS_EDICION_MASIVA = [
   'use',
   'wtc',
+  'notWtc',
+  'engineType',
+  'notEngineType',
   'callsign',
+  'notCallsign',
   'schengen',
-  'notAdep',
+  'atyp',
+  'notAtyp',
   'priority',
+  'wingspanMin',
   'wingspanMax',
+  'lengthMin',
   'lengthMax',
+  'heightMin',
+  'heightMax',
+  'mtowMin',
+  'mtowMax',
+  'codeMin',
+  'codeMax',
+  'adep',
+  'notAdep',
+  'via',
+  'notVia',
+  'remarks',
+  'notRemarks',
+  'manual',
+  'area',
+  'heading',
   'radio',
   'salida',
   'maxAcft',
+  'rampa',
+  'incompatibilidades',
 ] as const;
 
 export type CampoEdicionMasiva = (typeof CAMPOS_EDICION_MASIVA)[number];
 
 // Cambios a aplicar. Solo se modifican los campos presentes (distintos de undefined).
-// En wingspanMax y lengthMax, null quita el límite.
+// En los límites numéricos (min/max), null quita ese límite.
 export interface CambiosMasivos {
   use?: string;
   wtc?: string;
+  notWtc?: string;
   callsign?: string[];
+  notCallsign?: string[];
   schengen?: RestriccionSchengen;
-  notAdep?: string[];
+  atyp?: string[];
+  notAtyp?: string[];
+  engineType?: string;
+  notEngineType?: string;
   priority?: number;
+  wingspanMin?: number | null;
   wingspanMax?: number | null;
+  lengthMin?: number | null;
   lengthMax?: number | null;
+  heightMin?: number | null;
+  heightMax?: number | null;
+  mtowMin?: number | null;
+  mtowMax?: number | null;
+  codeMin?: string;
+  codeMax?: string;
+  adep?: string[];
+  notAdep?: string[];
+  via?: string[];
+  notVia?: string[];
+  remarks?: string[][];
+  notRemarks?: string[][];
+  manual?: boolean;
+  area?: boolean;
+  heading?: Heading | null;
   radio?: number;
   salida?: Salida;
   maxAcft?: string;
+  rampa?: string;
+  incompatibilidades?: string[];
 }
 
 export interface ResultadoEdicionMasiva {
@@ -50,12 +105,10 @@ export interface ResultadoEdicionMasiva {
   errores: string[];
 }
 
-type CambiosNormalizados = Omit<CambiosMasivos, 'wingspanMax' | 'lengthMax'> & {
-  wingspanMax?: number | null;
-  lengthMax?: number | null;
-};
+type CambiosNormalizados = CambiosMasivos;
 
 const LIMITE_MAXIMO_METROS = 999.9;
+const LIMITE_MAXIMO_MTOW = 10_000_000;
 
 function normalizarLetras(texto: string): string {
   return texto.replace(/[,\s]+/g, '').toUpperCase();
@@ -90,11 +143,71 @@ function revisarLista(
   return limpios;
 }
 
+function revisarLineas(
+  nombre: string,
+  lineas: readonly string[][],
+  errores: string[],
+): string[][] {
+  const limpias: string[][] = [];
+  for (const linea of lineas) {
+    if (linea.length === 0) {
+      errores.push(`${nombre}: hay una línea sin textos.`);
+      continue;
+    }
+    const textos: string[] = [];
+    let valida = true;
+    for (const valor of linea) {
+      const texto = valor.trim();
+      if (texto === '' || texto.includes(':')) {
+        errores.push(`${nombre}: "${valor}" no es un texto válido (vacío o con ":").`);
+        valida = false;
+      } else {
+        textos.push(texto);
+      }
+    }
+    if (valida) limpias.push(textos);
+  }
+  return limpias;
+}
+
 function numeroEnRango(valor: number | null | undefined, maximo: number): boolean {
   return typeof valor === 'number' && Number.isFinite(valor) && valor >= 0 && valor <= maximo;
 }
 
-function normalizarCambios(cambios: CambiosMasivos, errores: string[]): CambiosNormalizados {
+type CampoNumerico =
+  | 'wingspanMin'
+  | 'wingspanMax'
+  | 'lengthMin'
+  | 'lengthMax'
+  | 'heightMin'
+  | 'heightMax'
+  | 'mtowMin'
+  | 'mtowMax';
+
+function normalizarNumero(
+  cambios: CambiosMasivos,
+  campo: CampoNumerico,
+  etiqueta: string,
+  maximo: number,
+  unidad: string,
+  normalizado: CambiosNormalizados,
+  errores: string[],
+): boolean {
+  const valor = cambios[campo];
+  if (valor === undefined) return false;
+  if (valor !== null && !numeroEnRango(valor, maximo)) {
+    errores.push(`${etiqueta} debe estar entre 0 y ${maximo} ${unidad}.`);
+  } else {
+    (normalizado as unknown as Record<string, unknown>)[campo] = valor;
+  }
+  return true;
+}
+
+function normalizarCambios(
+  cambios: CambiosMasivos,
+  errores: string[],
+  conocidos: ReadonlySet<string>,
+): CambiosNormalizados {
   const normalizado: CambiosNormalizados = {};
   let hayAlgunCampo = false;
 
@@ -120,9 +233,53 @@ function normalizarCambios(cambios: CambiosMasivos, errores: string[]): CambiosN
     }
   }
 
+  if (cambios.notWtc !== undefined) {
+    hayAlgunCampo = true;
+    const notWtc = normalizarLetras(cambios.notWtc);
+    const raras = letrasNoPermitidas(notWtc, CATEGORIAS_WTC);
+    if (raras.length > 0) {
+      errores.push(
+        `NOTWTC solo admite las letras ${CATEGORIAS_WTC.join(', ')} (encontrado "${notWtc}").`,
+      );
+    } else {
+      normalizado.notWtc = notWtc;
+    }
+  }
+
+  if (cambios.engineType !== undefined) {
+    hayAlgunCampo = true;
+    const engineType = normalizarLetras(cambios.engineType);
+    const raras = letrasNoPermitidas(engineType, TIPOS_MOTOR);
+    if (raras.length > 0) {
+      errores.push(
+        `ENGINETYPE solo admite las letras ${TIPOS_MOTOR.join(', ')} (encontrado "${engineType}").`,
+      );
+    } else {
+      normalizado.engineType = engineType;
+    }
+  }
+
+  if (cambios.notEngineType !== undefined) {
+    hayAlgunCampo = true;
+    const notEngineType = normalizarLetras(cambios.notEngineType);
+    const raras = letrasNoPermitidas(notEngineType, TIPOS_MOTOR);
+    if (raras.length > 0) {
+      errores.push(
+        `NOTENGINETYPE solo admite las letras ${TIPOS_MOTOR.join(', ')} (encontrado "${notEngineType}").`,
+      );
+    } else {
+      normalizado.notEngineType = notEngineType;
+    }
+  }
+
   if (cambios.callsign !== undefined) {
     hayAlgunCampo = true;
     normalizado.callsign = revisarLista('CALLSIGN', cambios.callsign, errores);
+  }
+
+  if (cambios.notCallsign !== undefined) {
+    hayAlgunCampo = true;
+    normalizado.notCallsign = revisarLista('NOTCALLSIGN', cambios.notCallsign, errores);
   }
 
   if (cambios.schengen !== undefined) {
@@ -134,9 +291,14 @@ function normalizarCambios(cambios: CambiosMasivos, errores: string[]): CambiosN
     }
   }
 
-  if (cambios.notAdep !== undefined) {
+  if (cambios.atyp !== undefined) {
     hayAlgunCampo = true;
-    normalizado.notAdep = revisarLista('NOTADEP', cambios.notAdep, errores);
+    normalizado.atyp = revisarLista('ATYP', cambios.atyp, errores);
+  }
+
+  if (cambios.notAtyp !== undefined) {
+    hayAlgunCampo = true;
+    normalizado.notAtyp = revisarLista('NOTATYP', cambios.notAtyp, errores);
   }
 
   if (cambios.priority !== undefined) {
@@ -152,21 +314,107 @@ function normalizarCambios(cambios: CambiosMasivos, errores: string[]): CambiosN
     }
   }
 
-  if (cambios.wingspanMax !== undefined) {
+  if (normalizarNumero(cambios, 'wingspanMin', 'WINGSPAN mínimo', LIMITE_MAXIMO_METROS, 'metros', normalizado, errores)) {
     hayAlgunCampo = true;
-    if (cambios.wingspanMax !== null && !numeroEnRango(cambios.wingspanMax, LIMITE_MAXIMO_METROS)) {
-      errores.push(`WINGSPAN máximo debe estar entre 0 y ${LIMITE_MAXIMO_METROS} metros.`);
+  }
+  if (normalizarNumero(cambios, 'wingspanMax', 'WINGSPAN máximo', LIMITE_MAXIMO_METROS, 'metros', normalizado, errores)) {
+    hayAlgunCampo = true;
+  }
+  if (normalizarNumero(cambios, 'lengthMin', 'LENGTH mínimo', LIMITE_MAXIMO_METROS, 'metros', normalizado, errores)) {
+    hayAlgunCampo = true;
+  }
+  if (normalizarNumero(cambios, 'lengthMax', 'LENGTH máximo', LIMITE_MAXIMO_METROS, 'metros', normalizado, errores)) {
+    hayAlgunCampo = true;
+  }
+  if (normalizarNumero(cambios, 'heightMin', 'HEIGHT mínimo', LIMITE_MAXIMO_METROS, 'metros', normalizado, errores)) {
+    hayAlgunCampo = true;
+  }
+  if (normalizarNumero(cambios, 'heightMax', 'HEIGHT máximo', LIMITE_MAXIMO_METROS, 'metros', normalizado, errores)) {
+    hayAlgunCampo = true;
+  }
+  if (normalizarNumero(cambios, 'mtowMin', 'MTOW mínimo', LIMITE_MAXIMO_MTOW, 'kg', normalizado, errores)) {
+    hayAlgunCampo = true;
+  }
+  if (normalizarNumero(cambios, 'mtowMax', 'MTOW máximo', LIMITE_MAXIMO_MTOW, 'kg', normalizado, errores)) {
+    hayAlgunCampo = true;
+  }
+
+  if (cambios.codeMin !== undefined) {
+    hayAlgunCampo = true;
+    const codeMin = cambios.codeMin.trim().toUpperCase();
+    if (codeMin !== '' && !(CODIGOS_OACI as readonly string[]).includes(codeMin)) {
+      errores.push(`CODE mínimo: "${codeMin}" no es válido (A-F).`);
     } else {
-      normalizado.wingspanMax = cambios.wingspanMax;
+      normalizado.codeMin = codeMin;
     }
   }
 
-  if (cambios.lengthMax !== undefined) {
+  if (cambios.codeMax !== undefined) {
     hayAlgunCampo = true;
-    if (cambios.lengthMax !== null && !numeroEnRango(cambios.lengthMax, LIMITE_MAXIMO_METROS)) {
-      errores.push(`LENGTH máximo debe estar entre 0 y ${LIMITE_MAXIMO_METROS} metros.`);
+    const codeMax = cambios.codeMax.trim().toUpperCase();
+    if (codeMax !== '' && !(CODIGOS_OACI as readonly string[]).includes(codeMax)) {
+      errores.push(`CODE máximo: "${codeMax}" no es válido (A-F).`);
     } else {
-      normalizado.lengthMax = cambios.lengthMax;
+      normalizado.codeMax = codeMax;
+    }
+  }
+
+  if (cambios.adep !== undefined) {
+    hayAlgunCampo = true;
+    normalizado.adep = revisarLista('ADEP', cambios.adep, errores);
+  }
+
+  if (cambios.notAdep !== undefined) {
+    hayAlgunCampo = true;
+    normalizado.notAdep = revisarLista('NOTADEP', cambios.notAdep, errores);
+  }
+
+  if (cambios.via !== undefined) {
+    hayAlgunCampo = true;
+    normalizado.via = revisarLista('VIA', cambios.via, errores);
+  }
+
+  if (cambios.notVia !== undefined) {
+    hayAlgunCampo = true;
+    normalizado.notVia = revisarLista('NOTVIA', cambios.notVia, errores);
+  }
+
+  if (cambios.remarks !== undefined) {
+    hayAlgunCampo = true;
+    normalizado.remarks = revisarLineas('REMARKS', cambios.remarks, errores);
+  }
+
+  if (cambios.notRemarks !== undefined) {
+    hayAlgunCampo = true;
+    normalizado.notRemarks = revisarLineas('NOTREMARKS', cambios.notRemarks, errores);
+  }
+
+  if (cambios.manual !== undefined) {
+    hayAlgunCampo = true;
+    normalizado.manual = cambios.manual;
+  }
+
+  if (cambios.area !== undefined) {
+    hayAlgunCampo = true;
+    normalizado.area = cambios.area;
+  }
+
+  if (cambios.heading !== undefined) {
+    hayAlgunCampo = true;
+    if (cambios.heading === null) {
+      normalizado.heading = null;
+    } else {
+      const { grados, tolerancia } = cambios.heading;
+      let valido = true;
+      if (!Number.isFinite(grados) || grados < 0 || grados > 360) {
+        errores.push('HEADING: el rumbo debe estar entre 0 y 360 grados.');
+        valido = false;
+      }
+      if (!Number.isFinite(tolerancia) || tolerancia < 0 || tolerancia > 180) {
+        errores.push('HEADING: la tolerancia debe estar entre 0 y 180 grados.');
+        valido = false;
+      }
+      if (valido) normalizado.heading = { grados, tolerancia };
     }
   }
 
@@ -193,48 +441,104 @@ function normalizarCambios(cambios: CambiosMasivos, errores: string[]): CambiosN
     normalizado.maxAcft = cambios.maxAcft.trim();
   }
 
+  if (cambios.rampa !== undefined) {
+    hayAlgunCampo = true;
+    normalizado.rampa = cambios.rampa.trim();
+  }
+
+  if (cambios.incompatibilidades !== undefined) {
+    hayAlgunCampo = true;
+    const normalizada = normalizarListaDesignadores(cambios.incompatibilidades, conocidos);
+    normalizado.incompatibilidades = revisarLista('Incompatibilidades', normalizada, errores);
+  }
+
   if (!hayAlgunCampo) errores.push('Marca al menos un campo para aplicar.');
   return normalizado;
 }
 
-// Comprueba que los límites máximos no entren en conflicto con los mínimos
-// existentes de cada stand seleccionado.
+const PARES_RANGO: ReadonlyArray<
+  [string, 'wingspanMin' | 'lengthMin' | 'heightMin' | 'mtowMin', 'wingspanMax' | 'lengthMax' | 'heightMax' | 'mtowMax']
+> = [
+  ['WINGSPAN', 'wingspanMin', 'wingspanMax'],
+  ['LENGTH', 'lengthMin', 'lengthMax'],
+  ['HEIGHT', 'heightMin', 'heightMax'],
+  ['MTOW', 'mtowMin', 'mtowMax'],
+];
+
+// CODE máximo que tendrá el stand tras aplicar los cambios masivos: el elegido
+// a mano o el deducido del nuevo MAX ACFT según su envergadura.
+function codeMaximoTrasCambios(
+  stand: Stand,
+  cambios: CambiosNormalizados,
+  db: AircraftDatabase | null,
+): string {
+  if (cambios.codeMax !== undefined) return cambios.codeMax;
+  if (cambios.maxAcft === undefined) return stand.codeMax;
+  const conMax = { ...stand, maxAcft: cambios.maxAcft };
+  return recalcularCodigoMaximoAlCambiarMaxAcft(stand, conMax, db).codeMax;
+}
+
+// Comprueba la coherencia de mínimos, máximos y CODE con los valores existentes
+// de cada stand seleccionado y con los cambios aplicados a la vez.
 function revisarRangos(
   stands: readonly Stand[],
   ids: ReadonlySet<string>,
   cambios: CambiosNormalizados,
   errores: string[],
+  db: AircraftDatabase | null,
 ): void {
-  for (const stand of stands) {
-    if (!ids.has(stand.id)) continue;
-    if (cambios.wingspanMax !== undefined) {
-      if (cambios.wingspanMax === null && stand.wingspanMin !== null) {
+  if (cambios.codeMin !== undefined || cambios.codeMax !== undefined || cambios.maxAcft !== undefined) {
+    const codigos = CODIGOS_OACI as readonly string[];
+    for (const stand of stands) {
+      if (!ids.has(stand.id)) continue;
+      const codeMin = cambios.codeMin !== undefined ? cambios.codeMin : stand.codeMin;
+      const codeMax = codeMaximoTrasCambios(stand, cambios, db);
+      if (codeMin !== '' && codeMax === '') {
         errores.push(
-          `Stand ${stand.designador}: no se puede quitar WINGSPAN máximo porque tiene un mínimo de ${stand.wingspanMin}.`,
+          `Stand ${stand.designador}: CODE: si indicas un código mínimo, indica también el máximo.`,
         );
       } else if (
-        cambios.wingspanMax !== null &&
-        stand.wingspanMin !== null &&
-        stand.wingspanMin > cambios.wingspanMax
+        codeMin !== '' &&
+        codeMax !== '' &&
+        codigos.includes(codeMin) &&
+        codigos.includes(codeMax) &&
+        codigos.indexOf(codeMin) > codigos.indexOf(codeMax)
       ) {
         errores.push(
-          `Stand ${stand.designador}: WINGSPAN máximo (${cambios.wingspanMax}) no puede ser menor que su mínimo (${stand.wingspanMin}).`,
+          `Stand ${stand.designador}: CODE: el código mínimo (${codeMin}) no puede ser mayor que el máximo (${codeMax}).`,
         );
       }
     }
-    if (cambios.lengthMax !== undefined) {
-      if (cambios.lengthMax === null && stand.lengthMin !== null) {
-        errores.push(
-          `Stand ${stand.designador}: no se puede quitar LENGTH máximo porque tiene un mínimo de ${stand.lengthMin}.`,
-        );
-      } else if (
-        cambios.lengthMax !== null &&
-        stand.lengthMin !== null &&
-        stand.lengthMin > cambios.lengthMax
-      ) {
-        errores.push(
-          `Stand ${stand.designador}: LENGTH máximo (${cambios.lengthMax}) no puede ser menor que su mínimo (${stand.lengthMin}).`,
-        );
+  }
+
+  for (const [etiqueta, campoMin, campoMax] of PARES_RANGO) {
+    const minCambio = cambios[campoMin];
+    const maxCambio = cambios[campoMax];
+    if (minCambio === undefined && maxCambio === undefined) continue;
+    for (const stand of stands) {
+      if (!ids.has(stand.id)) continue;
+      const minimo = minCambio !== undefined ? minCambio : stand[campoMin];
+      const maximo = maxCambio !== undefined ? maxCambio : stand[campoMax];
+      if (minimo !== null && maximo === null) {
+        if (maxCambio === null && minCambio === undefined) {
+          errores.push(
+            `Stand ${stand.designador}: no se puede quitar ${etiqueta} máximo porque tiene un mínimo de ${minimo}.`,
+          );
+        } else {
+          errores.push(
+            `Stand ${stand.designador}: ${etiqueta} mínimo (${minimo}) requiere un máximo.`,
+          );
+        }
+      } else if (minimo !== null && maximo !== null && minimo > maximo) {
+        if (minCambio !== undefined) {
+          errores.push(
+            `Stand ${stand.designador}: ${etiqueta} mínimo (${minimo}) no puede ser mayor que su máximo (${maximo}).`,
+          );
+        } else {
+          errores.push(
+            `Stand ${stand.designador}: ${etiqueta} máximo (${maximo}) no puede ser menor que su mínimo (${minimo}).`,
+          );
+        }
       }
     }
   }
@@ -244,15 +548,47 @@ function aplicarCampos(stand: Stand, cambios: CambiosNormalizados): Stand {
   const actualizado: Stand = { ...stand };
   if (cambios.use !== undefined) actualizado.use = cambios.use;
   if (cambios.wtc !== undefined) actualizado.wtc = cambios.wtc;
+  if (cambios.notWtc !== undefined) actualizado.notWtc = cambios.notWtc;
+  if (cambios.engineType !== undefined) actualizado.engineType = cambios.engineType;
+  if (cambios.notEngineType !== undefined) actualizado.notEngineType = cambios.notEngineType;
   if (cambios.callsign !== undefined) actualizado.callsign = [...cambios.callsign];
+  if (cambios.notCallsign !== undefined) actualizado.notCallsign = [...cambios.notCallsign];
   if (cambios.schengen !== undefined) actualizado.schengen = cambios.schengen;
-  if (cambios.notAdep !== undefined) actualizado.notAdep = [...cambios.notAdep];
+  if (cambios.atyp !== undefined) actualizado.atyp = [...cambios.atyp];
+  if (cambios.notAtyp !== undefined) actualizado.notAtyp = [...cambios.notAtyp];
   if (cambios.priority !== undefined) actualizado.priority = cambios.priority;
+  if (cambios.wingspanMin !== undefined) actualizado.wingspanMin = cambios.wingspanMin;
   if (cambios.wingspanMax !== undefined) actualizado.wingspanMax = cambios.wingspanMax;
+  if (cambios.lengthMin !== undefined) actualizado.lengthMin = cambios.lengthMin;
   if (cambios.lengthMax !== undefined) actualizado.lengthMax = cambios.lengthMax;
+  if (cambios.heightMin !== undefined) actualizado.heightMin = cambios.heightMin;
+  if (cambios.heightMax !== undefined) actualizado.heightMax = cambios.heightMax;
+  if (cambios.mtowMin !== undefined) actualizado.mtowMin = cambios.mtowMin;
+  if (cambios.mtowMax !== undefined) actualizado.mtowMax = cambios.mtowMax;
+  if (cambios.codeMin !== undefined) actualizado.codeMin = cambios.codeMin;
+  if (cambios.codeMax !== undefined) actualizado.codeMax = cambios.codeMax;
+  if (cambios.adep !== undefined) actualizado.adep = [...cambios.adep];
+  if (cambios.notAdep !== undefined) actualizado.notAdep = [...cambios.notAdep];
+  if (cambios.via !== undefined) actualizado.via = [...cambios.via];
+  if (cambios.notVia !== undefined) actualizado.notVia = [...cambios.notVia];
+  if (cambios.remarks !== undefined) {
+    actualizado.remarks = cambios.remarks.map((linea) => [...linea]);
+  }
+  if (cambios.notRemarks !== undefined) {
+    actualizado.notRemarks = cambios.notRemarks.map((linea) => [...linea]);
+  }
+  if (cambios.manual !== undefined) actualizado.manual = cambios.manual;
+  if (cambios.area !== undefined) actualizado.area = cambios.area;
+  if (cambios.heading !== undefined) {
+    actualizado.heading = cambios.heading === null ? null : { ...cambios.heading };
+  }
   if (cambios.radio !== undefined) actualizado.radio = cambios.radio;
   if (cambios.salida !== undefined) actualizado.salida = cambios.salida;
   if (cambios.maxAcft !== undefined) actualizado.maxAcft = cambios.maxAcft;
+  if (cambios.rampa !== undefined) actualizado.rampa = cambios.rampa;
+  if (cambios.incompatibilidades !== undefined) {
+    actualizado.incompatibilidades = [...cambios.incompatibilidades];
+  }
   return actualizado;
 }
 
@@ -260,17 +596,22 @@ export function aplicarEdicionMasiva(
   stands: readonly Stand[],
   ids: ReadonlySet<string>,
   cambios: CambiosMasivos,
+  db: AircraftDatabase | null = null,
 ): ResultadoEdicionMasiva {
   const errores: string[] = [];
-  const normalizados = normalizarCambios(cambios, errores);
+  const conocidos = new Set(stands.map((stand) => stand.designador.trim().toUpperCase()));
+  const normalizados = normalizarCambios(cambios, errores, conocidos);
   if (ids.size === 0) errores.push('No hay stands seleccionados.');
-  if (errores.length === 0) revisarRangos(stands, ids, normalizados, errores);
+  if (errores.length === 0) revisarRangos(stands, ids, normalizados, errores, db);
   if (errores.length > 0) return { stands: [...stands], modificados: 0, errores };
 
   let modificados = 0;
   const resultado = stands.map((stand) => {
     if (!ids.has(stand.id)) return stand;
-    const actualizado = aplicarCampos(stand, normalizados);
+    let actualizado = aplicarCampos(stand, normalizados);
+    if (normalizados.maxAcft !== undefined && normalizados.codeMax === undefined) {
+      actualizado = recalcularCodigoMaximoAlCambiarMaxAcft(stand, actualizado, db);
+    }
     const cambio = CAMPOS_EDICION_MASIVA.some(
       (campo) => JSON.stringify(stand[campo]) !== JSON.stringify(actualizado[campo]),
     );
