@@ -221,11 +221,13 @@ En ambos casos:
 
 Si el aeropuerto no tiene `stands.json`, no se guarda directamente: se abre el
 **Resumen de la importación** con todos los stands como altas. Cada fila permite
-editar la rampa, el máx. aeronave (solo código ICAO o medida en metros), la
-salida, las incompatibilidades y las coordenadas, y desmarcar los stands que no
-quieras importar. Al pulsar **Importar seleccionados** se crean los stands con
-los datos editados y los valores por defecto de GRPlugin, y se guardan
-`stands.json` y `aip-original.json`. **Cancelar** (o Esc) no importa nada.
+editar la rampa, el máx. aeronave (solo un código ICAO que exista en la base de
+aeronaves o una medida en metros; muestra sugerencias de aeronaves al
+escribir), la salida, las incompatibilidades y las coordenadas, y desmarcar los
+stands que no quieras importar. Al pulsar **Importar seleccionados** se crean
+los stands con los datos editados y los valores por defecto de GRPlugin, y se
+guardan `stands.json` y `aip-original.json`. Si el máx. aeronave no es válido,
+se muestra un error y no se importa. **Cancelar** (o Esc) no importa nada.
 
 El parser deduce además:
 
@@ -244,11 +246,12 @@ El parser deduce además:
   se recalcula también `CODE` máximo según la envergadura; en el editor se ve en
   el formulario al momento y se conserva el `CODE` si lo cambias a mano en la
   misma edición.
-- En `MAX ACFT` solo se admite un código ICAO o una medida en metros. Se quitan
-  las notas entre paréntesis y, si hay dos aeronaves (`B744/A346`), se elige la
-  de mayor tamaño según la base FAA; el resto de textos se omiten. Los ajustes
-  se avisan en el registro, en el resumen de la importación y en el log de
-  parseo.
+- En `MAX ACFT` solo se admite un código ICAO que exista en la base de
+  aeronaves (con alias y variantes) o una medida en metros. Se quitan las notas
+  entre paréntesis y, si hay dos aeronaves (`B744/A346`), se elige la de mayor
+  tamaño según la base FAA; los códigos que no están en la base y el resto de
+  textos se omiten. Los ajustes se avisan en el registro, en el resumen de la
+  importación y en el log de parseo.
 
 ### Recarga y revisión de cambios
 
@@ -265,7 +268,10 @@ nada directamente**:
   **desaparecen del AIP** y las **altas eliminadas previamente**: si un stand
   que ya existía se eliminó y sigue en el AIP, vuelve a aparecer como alta con
   la etiqueta **«Eliminado previamente»** y la casilla desmarcada. Si no la
-  marcas, no se añade a la lista.
+  marcas, no se añade a la lista. Los campos modificados son **todas las
+  diferencias** entre el valor actual y el AIP nuevo, aunque el AIP no haya
+  cambiado el campo respecto al AIP anterior: así se ven y se pueden aceptar o
+  rechazar las ediciones manuales o automáticas previas.
 - Si el AIP trae **texto condicional no descifrable** tras una lista de
   incompatibles, se omite el texto y los designadores de la lista se importan
   igualmente como incompatibles. El diálogo lo muestra como «no legible o
@@ -282,10 +288,18 @@ nada directamente**:
 - Se abre el diálogo de revisión. Cada fila muestra el valor actual de la app y
   el valor del AIP nuevo, con etiquetas «App» y «AIP». El valor AIP nuevo es
   editable (rampa, máx. aeronave, salida, incompatibilidades, lat y lon) antes
-  de aplicar; si lo cambias, se guarda el valor editado.
-- Si un campo lo habías editado tú, aparece como **conflicto**: la casilla llega
-  desmarcada para no pisar tu edición. Si el stand solo venía de GRPlugin no es
-  un conflicto: el AIP prevalece y los cambios llegan marcados.
+  de aplicar; si lo cambias, se guarda el valor editado. El campo **máx.
+  aeronave** de los campos modificados y de las altas muestra sugerencias de
+  aeronaves al escribir, como el editor. Se valida contra la base de aeronaves:
+  solo se acepta un código de la base o una medida en metros; si no es válido,
+  se muestra un error y no se aplica.
+- Si el valor actual no coincide con el del AIP anterior (o con el valor por
+  defecto del AIP cuando no hay AIP anterior), el campo aparece como
+  **conflicto**: se indica «editado en la app» y la casilla llega desmarcada
+  para no pisar tu edición. Puedes marcarla para aceptar el AIP o dejarla
+  desmarcada para conservar el valor actual. Si el valor actual coincide con el
+  del AIP anterior, la casilla llega marcada. Si el stand solo venía de
+  GRPlugin no es un conflicto: el AIP prevalece y los cambios llegan marcados.
 - Si la **posición** difiere en **más de 25 m**, la revisión muestra el aviso
   «Posición a más de 25 m: verificar» y la casilla de posición llega
   **desmarcada** por defecto para verificarla manualmente. Si difiere en 25 m o
@@ -436,13 +450,17 @@ Los campos de opciones (`USE`, `WTC`, `NOTWTC`, `ENGINETYPE`, `NOTENGINETYPE`,
 aparece su leyenda con el significado de cada letra o valor. `USE`, `WTC` y los
 motores admiten varias letras; `PRIORITY` y `CODE` admiten una sola opción.
 
-El campo **Máx. aeronave** acepta texto libre y tiene **buscador de aeronaves**:
-al enfocarlo o escribir muestra sugerencias de la base FAA por código ICAO,
-fabricante o modelo (por ejemplo `A320`, `Airbus`, `737`). También reconoce
-alias de código: `CL215` o `CL-215` muestran `CL2T`. Se navega con flechas,
-`Enter` elige y `Esc` cierra; el texto libre nunca se bloquea. Al cambiar
-**Máx. aeronave** se actualiza `CODE` máximo solo en el formulario según la
-envergadura; si eliges otro `CODE` máximo a mano, se conserva tu elección.
+El campo **Máx. aeronave** acepta un **código ICAO que exista en la base de
+aeronaves** (con alias y variantes) o una **medida en metros**, y tiene
+**buscador de aeronaves**: al enfocarlo o escribir muestra sugerencias de la
+base FAA por código ICAO, fabricante o modelo (por ejemplo `A320`, `Airbus`,
+`737`). También reconoce alias de código: `CL215` o `CL-215` muestran `CL2T`.
+Se navega con flechas, `Enter` elige y `Esc` cierra. Al guardar, si el valor no
+es un código de la base ni una medida en metros, se muestra un error («Escribe
+un código ICAO de la base de aeronaves o una medida en metros») y no se guarda.
+Al cambiar **Máx. aeronave** se actualiza `CODE` máximo solo en el formulario
+según la envergadura; si eliges otro `CODE` máximo a mano, se conserva tu
+elección.
 
 El **Radio** se calcula automáticamente del **Máx. aeronave** con la base FAA:
 es el radio del círculo que contiene la aeronave (mitad de la diagonal entre
@@ -529,11 +547,13 @@ guarda `stands.json`.
 3. Marca la casilla de cada campo que quieras aplicar. Solo se aplican los
    campos marcados; los demás se conservan. Los círculos de `USE`, `WTC`,
    `NOTWTC`, `ENGINETYPE`, `NOTENGINETYPE`, `PRIORITY`, `CODE mínimo` y
-   `CODE máximo` se habilitan al marcar su casilla. Si cambias **Máx.
-aeronave** sin marcar `CODE máximo`, se recalcula `CODE` máximo en cada stand
+   `CODE máximo` se habilitan al marcar su casilla. El campo **Máx. aeronave**
+   tiene buscador con sugerencias, igual que el editor. Si cambias **Máx.
+   aeronave** sin marcar `CODE máximo`, se recalcula `CODE` máximo en cada stand
    según la envergadura; si marcas `CODE máximo`, se aplica el que elijas.
 4. Pulsa **Aplicar a N stands seleccionados**. Si hay errores, se listan y no
-   se guarda nada.
+   se guarda nada. **Máx. aeronave** se valida contra la base de aeronaves: solo
+   se acepta un código de la base o una medida en metros.
 
 No se pueden editar en masa el designador, la latitud, la longitud, la geometría
 `COORD`, los `BLOCKS` con umbral ni los `LIMITS`; se muestran deshabilitados en
@@ -620,8 +640,10 @@ aplicar.
     pendientes. Al leer el formato anterior, la app lo migra y borra los
     archivos antiguos (`aircraft-db.version.json`, `aircraft-db.postponed.json` y
     `aircraft-db.local.json`).
-- La base se usa para el buscador de **Máx. aeronave** y para calcular
-  `WINGSPAN`, `LENGTH` y `HEIGHT` cuando el AIP no da metros explícitos.
+- La base se usa para el buscador y la validación de **Máx. aeronave** (el
+  código debe existir en la base), para calcular `CODE` máximo y el radio, y
+  para calcular `WINGSPAN`, `LENGTH` y `HEIGHT` cuando el AIP no da metros
+  explícitos.
 - La base de la FAA no incluye helicópteros ni los aviones anfibios de
   extinción CL-215/CL-415. La app añade un suplemento único de 2230 códigos ICAO
   en el mismo módulo (`src/shared/aeronaves-especiales.ts`):
@@ -644,12 +666,15 @@ aplicar.
   desde el formato anterior o actualización de la app), sin pisar los datos de
   la FAA ni volver a añadir los códigos eliminados por el usuario. Con la base
   FAA actual (388 aviones) la barra muestra 2618 aeronaves.
-- En `MAX ACFT` solo se importa un código ICAO o una medida en metros. Se
-  aceptan códigos con guion y alias habituales (`EC-145`, `H145` o `UH-72` →
-  `EC45`; `S-70` o `UH-60` → `H60`; `A-109` o `AW109` → `A109`; `AW139` →
-  `A139`; `AW101` o `EH101` → `EH10`; `CL215` o `CL-215` → `CL2T`). Si el AIP
-  da dos aeronaves, se elige la de mayor tamaño según la base; el resto de
-  textos se omite con aviso.
+- En `MAX ACFT` solo se importa un código ICAO que exista en la base de
+  aeronaves o una medida en metros. Se aceptan códigos con guion y alias
+  habituales (`EC-145`, `H145` o `UH-72` → `EC45`; `S-70` o `UH-60` → `H60`;
+  `A-109` o `AW109` → `A109`; `AW139` → `A139`; `AW101` o `EH101` → `EH10`;
+  `CL215` o `CL-215` → `CL2T`). Si el AIP da dos aeronaves, se elige la de mayor
+  tamaño según la base; los códigos que no están en la base y el resto de
+  textos se omiten con aviso. La misma regla se aplica al editar a mano **Máx.
+  aeronave** en el editor, la edición masiva, la revisión del AIP y el
+  importador.
 - Rellenar automáticamente el `WTC` de los stands con esta base está previsto
   para una fase posterior; mientras tanto se puede editar a mano.
 
