@@ -1,24 +1,39 @@
-// Agrupación de los stands visibles por sus indicativos CALLSIGN comunes.
-// Cada grupo reúne los stands con el mismo conjunto de indicativos. Dentro de
-// cada grupo, los stands se separan por cercanía: cada polígono incluye solo
-// los stands más cercanos (a DISTANCIA_MAXIMA_POLIGONO_METROS o menos entre
-// vecinos) y deja fuera los que están lejos.
+// Agrupación de los stands visibles por los valores comunes de un campo
+// (CALLSIGN, NOTCALLSIGN o ADEP). Cada grupo reúne los stands con el mismo
+// conjunto de valores del campo. Dentro de cada grupo, los stands se separan
+// por cercanía: cada polígono incluye solo los stands más cercanos (a
+// DISTANCIA_MAXIMA_POLIGONO_METROS o menos entre vecinos) y deja fuera los que
+// están lejos.
 import type { Coordenada, Stand } from './types';
 import { tieneCoordenadas } from './coords';
 
-export interface PoligonoIndicativos {
-  indicativos: string[];
+export type CampoGrupo = 'callsign' | 'notCallsign' | 'adep';
+
+// Campos que se pueden agrupar, en el mismo orden que las casillas de la leyenda.
+export const CAMPOS_GRUPO: readonly CampoGrupo[] = ['callsign', 'adep', 'notCallsign'];
+
+// Nombre del campo GRPlugin (para textos y mensajes).
+export const NOMBRE_CAMPO_GRUPO: Record<CampoGrupo, string> = {
+  callsign: 'CALLSIGN',
+  notCallsign: 'NOTCALLSIGN',
+  adep: 'ADEP',
+};
+
+export interface PoligonoGrupo {
+  campo: CampoGrupo;
+  valores: string[];
   ids: string[];
   puntos: Coordenada[];
   // Esquina inferior derecha (sur-este) del polígono, para la etiqueta.
   etiqueta: Coordenada;
 }
 
-export interface GrupoIndicativos {
-  indicativos: string[];
-  ids: string[]; // todos los stands visibles con estos indicativos
+export interface GrupoMapa {
+  campo: CampoGrupo;
+  valores: string[];
+  ids: string[]; // todos los stands visibles con estos valores en el campo
   color: string;
-  poligonos: PoligonoIndicativos[];
+  poligonos: PoligonoGrupo[];
 }
 
 // Distancia máxima entre dos stands del mismo grupo para compartir polígono.
@@ -46,31 +61,38 @@ function colorGrupo(indice: number): string {
   return `hsl(${tono} 72% 58%)`;
 }
 
-function indicativosDe(stand: Stand): string[] {
+function compararValores(a: string, b: string): number {
+  return a.localeCompare(b, 'es', { numeric: true, sensitivity: 'base' });
+}
+
+function valoresDe(stand: Stand, campo: CampoGrupo): string[] {
   const unicos = new Set<string>();
-  for (const valor of stand.callsign) {
+  for (const valor of stand[campo]) {
     const texto = valor.trim().toUpperCase();
     if (texto !== '') unicos.add(texto);
   }
-  return [...unicos].sort((a, b) => a.localeCompare(b, 'es', { numeric: true, sensitivity: 'base' }));
+  return [...unicos].sort(compararValores);
 }
 
-function claveIndicativos(indicativos: readonly string[]): string {
-  return indicativos.join('\u0000');
+function claveValores(campo: CampoGrupo, valores: readonly string[]): string {
+  return `${campo}\u0000${valores.join('\u0000')}`;
 }
 
-// Ids de todos los stands que tienen exactamente esos indicativos comunes.
-export function idsDeStandsConIndicativos(
+// Ids de todos los stands que tienen exactamente esos valores en el campo.
+export function idsDeStandsConValores(
   stands: readonly Stand[],
-  indicativos: readonly string[],
+  campo: CampoGrupo,
+  valores: readonly string[],
 ): string[] {
-  const buscados = new Set(indicativos);
+  const buscados = new Set<string>();
+  for (const valor of valores) {
+    const texto = valor.trim().toUpperCase();
+    if (texto !== '') buscados.add(texto);
+  }
   if (buscados.size === 0) return [];
-  const claveBuscada = claveIndicativos([...buscados].sort((a, b) =>
-    a.localeCompare(b, 'es', { numeric: true, sensitivity: 'base' }),
-  ));
+  const claveBuscada = claveValores(campo, [...buscados].sort(compararValores));
   return stands
-    .filter((stand) => claveIndicativos(indicativosDe(stand)) === claveBuscada)
+    .filter((stand) => claveValores(campo, valoresDe(stand, campo)) === claveBuscada)
     .map((stand) => stand.id);
 }
 
@@ -175,64 +197,72 @@ function convexHull(puntos: readonly Coordenada[]): Coordenada[] {
   return [...inferior, ...superior];
 }
 
-export function crearGruposIndicativos(
+// Crea los grupos de cada campo marcado. Solo agrupa los stands visibles que se
+// pasan; los stands sin valores en el campo no entran en ningún grupo.
+export function crearGruposMapa(
   visibles: readonly Stand[],
-  todos: readonly Stand[] = visibles,
-): GrupoIndicativos[] {
-  // Color estable: se calcula con todos los stands para que no cambie al filtrar.
+  todos: readonly Stand[],
+  campos: readonly CampoGrupo[],
+): GrupoMapa[] {
+  // Color estable: se calcula con todos los stands y todos los campos marcados
+  // para que no cambie al filtrar y no se repita entre campos.
   const clavesTodos = new Set<string>();
-  for (const stand of todos) {
-    const indicativos = indicativosDe(stand);
-    if (indicativos.length > 0) clavesTodos.add(claveIndicativos(indicativos));
+  for (const campo of campos) {
+    for (const stand of todos) {
+      const valores = valoresDe(stand, campo);
+      if (valores.length > 0) clavesTodos.add(claveValores(campo, valores));
+    }
   }
   const colores = new Map<string, string>();
-  [...clavesTodos]
-    .sort((a, b) => a.localeCompare(b, 'es', { numeric: true, sensitivity: 'base' }))
-    .forEach((clave, indice) => colores.set(clave, colorGrupo(indice)));
+  [...clavesTodos].sort(compararValores).forEach((clave, indice) => {
+    colores.set(clave, colorGrupo(indice));
+  });
 
-  const gruposVisibles = new Map<string, Stand[]>();
-  for (const stand of visibles) {
-    const indicativos = indicativosDe(stand);
-    if (indicativos.length === 0) continue;
-    const clave = claveIndicativos(indicativos);
-    const lista = gruposVisibles.get(clave);
-    if (lista === undefined) gruposVisibles.set(clave, [stand]);
-    else lista.push(stand);
-  }
-
-  const grupos: GrupoIndicativos[] = [];
-  for (const [clave, miembros] of gruposVisibles) {
-    const indicativos = indicativosDe(miembros[0] as Stand);
-    const conCoordenadas = miembros.filter(tieneCoordenadas);
-    const poligonos: PoligonoIndicativos[] = [];
-    for (const cluster of agruparCercanos(conCoordenadas)) {
-      if (cluster.length < 2) continue;
-      const puntos = convexHull(cluster.flatMap((stand) => puntosAlrededor(stand)));
-      if (puntos.length < 3) continue;
-      const latitudes = puntos.map((punto) => punto.lat);
-      const longitudes = puntos.map((punto) => punto.lon);
-      poligonos.push({
-        indicativos,
-        ids: cluster.map((stand) => stand.id),
-        puntos,
-        etiqueta: {
-          lat: Math.min(...latitudes),
-          lon: Math.max(...longitudes),
-        },
+  const grupos: GrupoMapa[] = [];
+  for (const campo of campos) {
+    const gruposVisibles = new Map<string, Stand[]>();
+    for (const stand of visibles) {
+      const valores = valoresDe(stand, campo);
+      if (valores.length === 0) continue;
+      const clave = claveValores(campo, valores);
+      const lista = gruposVisibles.get(clave);
+      if (lista === undefined) gruposVisibles.set(clave, [stand]);
+      else lista.push(stand);
+    }
+    for (const [clave, miembros] of gruposVisibles) {
+      const valores = valoresDe(miembros[0] as Stand, campo);
+      const conCoordenadas = miembros.filter(tieneCoordenadas);
+      const poligonos: PoligonoGrupo[] = [];
+      for (const cluster of agruparCercanos(conCoordenadas)) {
+        if (cluster.length < 2) continue;
+        const puntos = convexHull(cluster.flatMap((stand) => puntosAlrededor(stand)));
+        if (puntos.length < 3) continue;
+        const latitudes = puntos.map((punto) => punto.lat);
+        const longitudes = puntos.map((punto) => punto.lon);
+        poligonos.push({
+          campo,
+          valores,
+          ids: cluster.map((stand) => stand.id),
+          puntos,
+          etiqueta: {
+            lat: Math.min(...latitudes),
+            lon: Math.max(...longitudes),
+          },
+        });
+      }
+      grupos.push({
+        campo,
+        valores,
+        ids: miembros.map((stand) => stand.id),
+        color: colores.get(clave) ?? colorGrupo(0),
+        poligonos,
       });
     }
-    grupos.push({
-      indicativos,
-      ids: miembros.map((stand) => stand.id),
-      color: colores.get(clave) ?? colorGrupo(0),
-      poligonos,
-    });
   }
-  grupos.sort((a, b) =>
-    a.indicativos.join(',').localeCompare(b.indicativos.join(','), 'es', {
-      numeric: true,
-      sensitivity: 'base',
-    }),
-  );
+  grupos.sort((a, b) => {
+    const porCampo = CAMPOS_GRUPO.indexOf(a.campo) - CAMPOS_GRUPO.indexOf(b.campo);
+    if (porCampo !== 0) return porCampo;
+    return compararValores(a.valores.join(','), b.valores.join(','));
+  });
   return grupos;
 }

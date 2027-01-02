@@ -7,6 +7,7 @@ import {
   categoriasTema,
   colorTema,
   crearLeyendaTema,
+  ETIQUETA_TEMA_MAPA,
   resolverTemaMapa,
   type TemaMapa,
 } from './tema-mapa';
@@ -44,6 +45,16 @@ test('el tema automático sigue el filtro activo y por defecto usa salida', () =
   assert.equal(resolverTemaMapa(conFiltros({ codeMax: 'E' }), 'auto'), 'codeMax');
   assert.equal(resolverTemaMapa(conFiltros({ codeMin: 'C', codeMax: 'E' }), 'auto'), 'codeMin');
   assert.equal(resolverTemaMapa(conFiltros({ schengen: 'schengen' }), 'salida'), 'salida');
+});
+
+test('el desplegable de tema admite agrupar por indicativos, ADEP y NOTCALLSIGN', () => {
+  assert.equal(ETIQUETA_TEMA_MAPA.grupoCallsign, 'Indicativos');
+  assert.equal(ETIQUETA_TEMA_MAPA.grupoAdep, 'ADEP');
+  assert.equal(ETIQUETA_TEMA_MAPA.grupoNotCallsign, 'NOTCALLSIGN');
+  // Con una opción de agrupación, el tema base no se usa.
+  assert.equal(resolverTemaMapa(FILTROS_VACIOS, 'grupoCallsign'), 'salida');
+  assert.equal(resolverTemaMapa(conFiltros({ use: 'H' }), 'grupoAdep'), 'salida');
+  assert.equal(resolverTemaMapa(conFiltros({ wtc: 'M' }), 'grupoNotCallsign'), 'salida');
 });
 
 test('la leyenda muestra solo las categorías visibles y colores estables', () => {

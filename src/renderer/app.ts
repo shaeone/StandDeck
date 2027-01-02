@@ -60,9 +60,11 @@ import {
   type TemaMapa,
 } from '../shared/tema-mapa';
 import {
-  crearGruposIndicativos,
-  idsDeStandsConIndicativos,
-  type GrupoIndicativos,
+  crearGruposMapa,
+  idsDeStandsConValores,
+  NOMBRE_CAMPO_GRUPO,
+  type CampoGrupo,
+  type GrupoMapa,
 } from '../shared/grupos-indicativos';
 import {
   aplicarEdicionMasiva,
@@ -148,7 +150,6 @@ interface Estado {
   filtros: Filtros;
   orden: Orden;
   temaMapa: SeleccionTemaMapa;
-  agruparIndicativos: boolean;
   urlsAip: string[];
   historial: EntradaHistorial[];
   movimientos: MovimientoHistorial[];
@@ -293,7 +294,6 @@ class Aplicacion {
   private readonly botonCambiarCarpetaExportacion: HTMLButtonElement;
   private readonly buscadorDesignador: HTMLInputElement;
   private readonly selectorTemaMapa: HTMLSelectElement;
-  private readonly checkboxAgruparIndicativos: HTMLInputElement;
   private readonly selectorTipoMapa: HTMLSelectElement;
   private readonly selectorCapasOsm: HTMLDetailsElement;
   private readonly capasOsmResumen: HTMLElement;
@@ -327,7 +327,7 @@ class Aplicacion {
   private tokenCapasOsm = 0;
   private arrastrandoDivisor = false;
   private ultimaListaVisible: Stand[] = [];
-  private gruposMapa: GrupoIndicativos[] = [];
+  private gruposMapa: GrupoMapa[] = [];
   private configuracion: Configuracion = {
     carpetaExportacion: null,
     carpetaGrPlugin: null,
@@ -347,7 +347,6 @@ class Aplicacion {
     filtros: { ...FILTROS_VACIOS },
     orden: { ...ORDEN_INICIAL },
     temaMapa: 'auto',
-    agruparIndicativos: false,
     urlsAip: [],
     historial: [],
     movimientos: [],
@@ -488,7 +487,6 @@ class Aplicacion {
     );
     this.buscadorDesignador = obtenerElemento<HTMLInputElement>('#buscador-designador');
     this.selectorTemaMapa = obtenerElemento<HTMLSelectElement>('#selector-tema-mapa');
-    this.checkboxAgruparIndicativos = obtenerElemento<HTMLInputElement>('#mapa-agrupar-indicativos');
     this.selectorTipoMapa = obtenerElemento<HTMLSelectElement>('#selector-tipo-mapa');
     this.selectorCapasOsm = obtenerElemento<HTMLDetailsElement>('#selector-capas-osm');
     this.capasOsmResumen = obtenerElemento('#capas-osm-resumen');
@@ -533,7 +531,7 @@ class Aplicacion {
       onContextMenu: (id, evento) => this.abrirContextoStand(id, 'mapa', evento),
       onSeleccionRectangulo: (ids) => this.seleccionarRectangulo(ids),
       onEditarGeometria: (id) => this.editarGeometriaDesdeMapa(id),
-      onEditarGrupoIndicativos: (indicativos) => this.abrirEdicionMasivaGrupo(indicativos),
+      onEditarGrupo: (campo, valores) => this.abrirEdicionMasivaGrupo(campo, valores),
     });
 
     this.tipoMapa = this.leerTipoMapaGuardado();
@@ -708,15 +706,15 @@ class Aplicacion {
       const seleccion: SeleccionTemaMapa =
         valor in ETIQUETA_TEMA_MAPA ? (valor as SeleccionTemaMapa) : 'auto';
       this.estado.temaMapa = seleccion;
-      this.renderizar();
-    });
-    this.checkboxAgruparIndicativos.addEventListener('change', () => {
-      this.estado.agruparIndicativos = this.checkboxAgruparIndicativos.checked;
-      this.registro.info(
-        this.estado.agruparIndicativos
-          ? 'Mapa agrupado por indicativos comunes (CALLSIGN).'
-          : 'Mapa sin agrupar por indicativos.',
-      );
+      const campo = this.campoGrupoDeSeleccion(seleccion);
+      if (campo !== null) {
+        const nombre = NOMBRE_CAMPO_GRUPO[campo];
+        this.registro.info(
+          campo === 'callsign'
+            ? 'Mapa agrupado por indicativos comunes (CALLSIGN).'
+            : `Mapa agrupado por ${nombre} comunes.`,
+        );
+      }
       this.renderizar();
     });
     this.selectorTipoMapa.addEventListener('change', () => {
@@ -839,7 +837,7 @@ class Aplicacion {
       const indice = Number(objetivo.dataset['grupoIndicativos']);
       const grupo = Number.isInteger(indice) ? this.gruposMapa[indice] : undefined;
       if (grupo === undefined) return;
-      this.abrirEdicionMasivaGrupo(grupo.indicativos);
+      this.abrirEdicionMasivaGrupo(grupo.campo, grupo.valores);
     });
 
     // Ctrl/Cmd+F lleva el foco al buscador rápido de designador.
@@ -1342,7 +1340,6 @@ class Aplicacion {
       modoMasivo: false,
       filtros: { ...FILTROS_VACIOS },
       temaMapa: 'auto',
-      agruparIndicativos: false,
       urlsAip: [],
       historial: [],
       movimientos: [],
@@ -2121,17 +2118,18 @@ class Aplicacion {
     if (this.estado.modoGeometriaId === null) this.actualizarBotonesEstado();
   }
 
-  // Selecciona todos los stands del aeropuerto con esos indicativos, aunque un
-  // filtro los oculte en el mapa y en la lista, y abre la edición masiva.
-  private abrirEdicionMasivaGrupo(indicativos: readonly string[]): void {
+  // Selecciona todos los stands del aeropuerto con esos valores en el campo,
+  // aunque un filtro los oculte en el mapa y en la lista, y abre la edición
+  // masiva.
+  private abrirEdicionMasivaGrupo(campo: CampoGrupo, valores: readonly string[]): void {
     if (this.estado.cargando) return;
-    const ids = idsDeStandsConIndicativos(this.estado.stands, indicativos);
+    const ids = idsDeStandsConValores(this.estado.stands, campo, valores);
     if (ids.length === 0) return;
     this.estado.seleccionados = new Set(ids);
     this.estado.seleccionadoId = ids[0] ?? null;
     this.estado.anclaSeleccion = ids[0] ?? null;
     this.registro.info(
-      `Grupo ${indicativos.join(', ')}: ${ids.length} stand${ids.length === 1 ? '' : 's'} seleccionado${ids.length === 1 ? '' : 's'} para edición masiva.`,
+      `Grupo ${NOMBRE_CAMPO_GRUPO[campo]} ${valores.join(', ')}: ${ids.length} stand${ids.length === 1 ? '' : 's'} seleccionado${ids.length === 1 ? '' : 's'} para edición masiva.`,
     );
     this.renderizar();
     this.abrirEdicionMasiva();
@@ -2617,6 +2615,14 @@ class Aplicacion {
     this.renderizar();
   }
 
+  // Campo de agrupación asociado a la opción del desplegable de tema del mapa.
+  private campoGrupoDeSeleccion(seleccion: SeleccionTemaMapa): CampoGrupo | null {
+    if (seleccion === 'grupoCallsign') return 'callsign';
+    if (seleccion === 'grupoAdep') return 'adep';
+    if (seleccion === 'grupoNotCallsign') return 'notCallsign';
+    return null;
+  }
+
   private leerLetrasFiltro(grupo: HTMLElement, permitidas: readonly string[]): string {
     const marcadas = new Set(
       [...grupo.querySelectorAll<HTMLInputElement>('input[type=checkbox]:checked')].map(
@@ -2715,17 +2721,16 @@ class Aplicacion {
       alertas,
     );
     const tema = resolverTemaMapa(filtros, this.estado.temaMapa);
-    const grupos = this.estado.agruparIndicativos
-      ? crearGruposIndicativos(filtrados, stands)
-      : null;
+    const campoGrupo = this.campoGrupoDeSeleccion(this.estado.temaMapa);
+    const grupos =
+      campoGrupo !== null ? crearGruposMapa(filtrados, stands, [campoGrupo]) : null;
     this.gruposMapa = grupos ?? [];
     this.selectorTemaMapa.value = this.estado.temaMapa;
-    this.checkboxAgruparIndicativos.checked = this.estado.agruparIndicativos;
     this.mapa.setVisibles(new Set(filtrados.map((stand) => stand.id)));
     this.mapa.setTema(tema);
-    this.mapa.setGruposIndicativos(grupos);
+    this.mapa.setGruposMapa(grupos);
     this.mapa.setSeleccionados(seleccionados);
-    this.actualizarLeyendaMapa(tema, stands, filtrados, grupos);
+    this.actualizarLeyendaMapa(tema, stands, filtrados, grupos, campoGrupo);
     this.actualizarBotonesEstado(!this.estado.cargando, problemasSalud);
   }
 
@@ -2733,20 +2738,24 @@ class Aplicacion {
     tema: TemaMapa,
     stands: readonly Stand[],
     filtrados: readonly Stand[],
-    grupos: readonly GrupoIndicativos[] | null,
+    grupos: readonly GrupoMapa[] | null,
+    campoGrupo: CampoGrupo | null,
   ): void {
-    if (grupos !== null) {
-      this.leyendaTitulo.textContent = 'Indicativos comunes';
-      const items = grupos.map(
-        (grupo, indice) =>
-          `<button type="button" class="leyenda__item leyenda__item--grupo" data-grupo-indicativos="${indice}" title="Selecciona todos los stands con ${escaparHtml(grupo.indicativos.join(', '))} y abre la edición masiva"><i class="leyenda__punto" style="background:${grupo.color}"></i>${escaparHtml(grupo.indicativos.join(', '))} <span class="leyenda__cuenta">(${grupo.ids.length})</span></button>`,
-      );
-      const sinIndicativos = filtrados.filter((stand) =>
-        stand.callsign.every((valor) => valor.trim() === ''),
+    if (grupos !== null && campoGrupo !== null) {
+      const nombre = NOMBRE_CAMPO_GRUPO[campoGrupo];
+      this.leyendaTitulo.textContent =
+        campoGrupo === 'callsign' ? 'Indicativos comunes' : `${nombre} comunes`;
+      const items = grupos.map((grupo, indice) => {
+        const texto = grupo.valores.join(', ');
+        return `<button type="button" class="leyenda__item leyenda__item--grupo" data-grupo-indicativos="${indice}" title="Selecciona todos los stands con ${escaparHtml(nombre)} ${escaparHtml(texto)} y abre la edición masiva"><i class="leyenda__punto" style="background:${grupo.color}"></i>${escaparHtml(texto)} <span class="leyenda__cuenta">(${grupo.ids.length})</span></button>`;
+      });
+      const sinDatos = filtrados.filter((stand) =>
+        stand[campoGrupo].every((valor) => valor.trim() === ''),
       ).length;
-      if (sinIndicativos > 0) {
+      if (sinDatos > 0) {
+        const etiqueta = campoGrupo === 'callsign' ? 'Sin indicativos' : `Sin ${nombre}`;
         items.push(
-          `<span class="leyenda__item" title="${sinIndicativos} stands sin CALLSIGN"><i class="leyenda__punto" style="background:#94a3b8"></i>Sin indicativos <span class="leyenda__cuenta">(${sinIndicativos})</span></span>`,
+          `<span class="leyenda__item" title="${sinDatos} stands sin ${nombre}"><i class="leyenda__punto" style="background:#94a3b8"></i>${etiqueta} <span class="leyenda__cuenta">(${sinDatos})</span></span>`,
         );
       }
       this.leyendaItems.innerHTML =

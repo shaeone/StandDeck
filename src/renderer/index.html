@@ -14,7 +14,7 @@
     <header class="barra-superior">
       <div class="barra-superior__fila">
         <div class="marca">
-          <span class="marca__icono" aria-hidden="true">S</span>
+          <img class="marca__icono" src="./icono.png" alt="" aria-hidden="true" />
           <div>
             <div class="marca__linea">
               <h1 class="marca__titulo">StandDeck</h1>
@@ -250,10 +250,7 @@
           <div class="leyenda__cabecera">
             <span id="leyenda-titulo" class="leyenda__titulo">Salida</span>
             <div class="leyenda__selectores">
-              <label class="leyenda__checkbox" title="Agrupa los stands visibles con los mismos indicativos CALLSIGN: colorea cada grupo, dibuja un polígono azul discontinuo alrededor de los stands más cercanos y muestra los indicativos comunes en la esquina inferior derecha">
-                <input type="checkbox" id="mapa-agrupar-indicativos" /> Indicativos
-              </label>
-              <select id="selector-tema-mapa" title="Elige qué campo colorea los marcadores; automático sigue el filtro activo"></select>
+              <select id="selector-tema-mapa" title="Elige qué campo colorea los marcadores o agrupa por indicativos, ADEP o NOTCALLSIGN; automático sigue el filtro activo"></select>
               <select id="selector-tipo-mapa" title="Tipo de mapa: OpenStreetMap, Google Maps o Satélite"></select>
               <details id="selector-capas-osm" class="capas-osm" hidden>
                 <summary

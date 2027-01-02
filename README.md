@@ -879,18 +879,19 @@ estado existente sin bajas falsas.
   marcadores se colorean por ese campo (WTC, USE, ENGINE TYPE, CODE mínimo y
   CODE máximo se calculan con todos los stands para no cambiar al filtrar) y la
   leyenda solo muestra las categorías visibles.
-- **Agrupar por indicativos comunes**: la casilla **Indicativos** de la leyenda
-  agrupa los stands visibles con el mismo conjunto de `CALLSIGN` (sin distinguir
-  mayúsculas, orden ni repetidos). Cada grupo tiene su color en los marcadores y
-  en la leyenda. Además, se dibuja un polígono con borde azul discontinuo
-  alrededor de los stands más cercanos de cada grupo (los que están a 200 m o
-  menos entre sí); los stands del mismo grupo que quedan lejos no entran en ese
-  polígono. En la esquina inferior derecha del polígono se muestran los
-  indicativos comunes. Los stands sin `CALLSIGN` se ven en gris. Al pulsar una
-  entrada de indicativos de la leyenda se seleccionan todos los stands del
-  aeropuerto con esos indicativos, aunque un filtro los oculte, y se abre la
-  edición masiva. La etiqueta de indicativos de cada polígono del mapa hace lo
-  mismo al pulsarla; al pasar el ratón por ella se resalta su polígono.
+- **Agrupar por valores comunes**: el selector de tema del mapa incluye las
+  opciones **Indicativos** (`CALLSIGN`), **ADEP** y **NOTCALLSIGN**, que agrupan
+  los stands visibles con el mismo conjunto de valores del campo (sin
+  distinguir mayúsculas, orden ni repetidos). Cada grupo tiene su color en los
+  marcadores y en la leyenda. Además, se dibuja un polígono con borde azul
+  discontinuo alrededor de los stands más cercanos de cada grupo (los que están a
+  200 m o menos entre sí); los stands del mismo grupo que quedan lejos no entran
+  en ese polígono. En la esquina inferior derecha del polígono se muestran los
+  valores comunes. Los stands sin valores en el campo elegido se ven en gris. Al
+  pulsar una entrada de la leyenda se seleccionan todos los stands del aeropuerto
+  con esos valores en ese campo, aunque un filtro los oculte, y se abre la
+  edición masiva. La etiqueta de cada polígono del mapa hace lo mismo al
+  pulsarla; al pasar el ratón por ella se resalta su polígono.
 
 ### Base de datos de aeronaves (FAA Aircraft Characteristics Database)
 

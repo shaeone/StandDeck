@@ -8,7 +8,7 @@ import { ETIQUETA_SALIDA } from '../shared/defaults';
 import { designadoresIncompatibles } from '../shared/grplugin';
 import { tieneCoordenadas } from '../shared/coords';
 import { COLOR_SIN_DATOS, colorTema, type TemaMapa } from '../shared/tema-mapa';
-import type { GrupoIndicativos } from '../shared/grupos-indicativos';
+import { NOMBRE_CAMPO_GRUPO, type CampoGrupo, type GrupoMapa } from '../shared/grupos-indicativos';
 import {
   definicionCapaOsm,
   etiquetaElementoOsm,
@@ -25,7 +25,7 @@ export interface OpcionesMapa {
   onContextMenu: (id: string, evento: MouseEvent) => void;
   onSeleccionRectangulo: (ids: string[]) => void;
   onEditarGeometria: (id: string) => void;
-  onEditarGrupoIndicativos: (indicativos: string[]) => void;
+  onEditarGrupo: (campo: CampoGrupo, valores: string[]) => void;
 }
 
 export interface CambiosGeometria {
@@ -181,7 +181,7 @@ export class MapaStands {
   private readonly marcadores = new Map<string, L.Marker>();
   private readonly capaGrupos: L.LayerGroup;
   private readonly coloresGrupos = new Map<string, string>();
-  private agrupandoIndicativos = false;
+  private agrupandoGrupos = false;
   private readonly stands = new Map<string, Stand>();
   private readonly seleccionados = new Set<string>();
   private modoMasivo = false;
@@ -202,7 +202,7 @@ export class MapaStands {
   private readonly onContextMenu: (id: string, evento: MouseEvent) => void;
   private readonly onSeleccionRectangulo: (ids: string[]) => void;
   private readonly onEditarGeometria: (id: string) => void;
-  private readonly onEditarGrupoIndicativos: (indicativos: string[]) => void;
+  private readonly onEditarGrupo: (campo: CampoGrupo, valores: string[]) => void;
   private readonly capaGeometriaPoligono: L.LayerGroup;
   private readonly capaGeometriaCirculo: L.LayerGroup;
   private geometria: EstadoGeometria | null = null;
@@ -216,7 +216,7 @@ export class MapaStands {
     this.onContextMenu = opciones.onContextMenu;
     this.onSeleccionRectangulo = opciones.onSeleccionRectangulo;
     this.onEditarGeometria = opciones.onEditarGeometria;
-    this.onEditarGrupoIndicativos = opciones.onEditarGrupoIndicativos;
+    this.onEditarGrupo = opciones.onEditarGrupo;
     this.onMouseDownMapa = (evento) => this.iniciarArrastre(evento);
     this.onMouseMoveDocumento = (evento) => this.moverArrastre(evento);
     this.onMouseUpDocumento = (evento) => this.soltarArrastre(evento);
@@ -248,7 +248,7 @@ export class MapaStands {
     this.mapa.createPane(PANE_OSM);
     const paneOsm = this.mapa.getPane(PANE_OSM);
     if (paneOsm !== undefined) paneOsm.style.zIndex = '350';
-    // Polígonos de grupos por indicativos: encima de OSM y debajo de los stands.
+    // Polígonos de grupos por valores comunes: encima de OSM y debajo de los stands.
     this.mapa.createPane(PANE_GRUPOS);
     const paneGrupos = this.mapa.getPane(PANE_GRUPOS);
     if (paneGrupos !== undefined) paneGrupos.style.zIndex = '360';
@@ -443,7 +443,7 @@ export class MapaStands {
     this.capaGrupos.clearLayers();
     if (this.mapa.hasLayer(this.capaGrupos)) this.mapa.removeLayer(this.capaGrupos);
     this.coloresGrupos.clear();
-    this.agrupandoIndicativos = false;
+    this.agrupandoGrupos = false;
     this.marcadores.clear();
     this.stands.clear();
     this.seleccionados.clear();
@@ -610,7 +610,7 @@ export class MapaStands {
   }
 
   private colorStand(stand: Stand, tema: TemaMapa, todos: readonly Stand[]): string {
-    if (this.agrupandoIndicativos) return this.coloresGrupos.get(stand.id) ?? COLOR_SIN_DATOS;
+    if (this.agrupandoGrupos) return this.coloresGrupos.get(stand.id) ?? COLOR_SIN_DATOS;
     return colorTema(stand, tema, todos);
   }
 
@@ -626,17 +626,19 @@ export class MapaStands {
     });
   }
 
-  // Agrupa los stands visibles por indicativos comunes: colorea cada grupo y
-  // dibuja un polígono azul discontinuo alrededor de los stands más cercanos de
-  // cada grupo, con sus indicativos en la esquina inferior derecha. null quita
-  // la agrupación y vuelve al tema normal.
-  setGruposIndicativos(grupos: readonly GrupoIndicativos[] | null): void {
-    this.agrupandoIndicativos = grupos !== null;
+  // Agrupa los stands visibles por valores comunes de CALLSIGN, ADEP o
+  // NOTCALLSIGN: colorea cada grupo y dibuja un polígono azul discontinuo
+  // alrededor de los stands más cercanos de cada grupo, con sus valores en la
+  // esquina inferior derecha. null quita la agrupación y vuelve al tema normal.
+  setGruposMapa(grupos: readonly GrupoMapa[] | null): void {
+    this.agrupandoGrupos = grupos !== null;
     this.coloresGrupos.clear();
     this.capaGrupos.clearLayers();
     if (grupos !== null) {
       for (const grupo of grupos) {
-        for (const id of grupo.ids) this.coloresGrupos.set(id, grupo.color);
+        for (const id of grupo.ids) {
+          if (!this.coloresGrupos.has(id)) this.coloresGrupos.set(id, grupo.color);
+        }
         for (const poligono of grupo.poligonos) {
           const capa = L.polygon(
             poligono.puntos.map((punto) => [punto.lat, punto.lon] as [number, number]),
@@ -657,7 +659,7 @@ export class MapaStands {
             keyboard: false,
             icon: L.divIcon({
               className: 'grupo-indicativos-marca',
-              html: `<button type="button" class="grupo-indicativos__etiqueta" title="Edita todos los stands con ${escaparHtml(poligono.indicativos.join(', '))}">${escaparHtml(poligono.indicativos.join(', '))}</button>`,
+              html: `<button type="button" class="grupo-indicativos__etiqueta" title="Edita todos los stands con ${escaparHtml(NOMBRE_CAMPO_GRUPO[poligono.campo])} ${escaparHtml(poligono.valores.join(', '))}">${escaparHtml(poligono.valores.join(', '))}</button>`,
               iconSize: [0, 0],
               iconAnchor: [0, 0],
             }),
@@ -682,7 +684,7 @@ export class MapaStands {
               fillOpacity: 0.06,
             });
           });
-          etiqueta.on('click', () => this.onEditarGrupoIndicativos(poligono.indicativos));
+          etiqueta.on('click', () => this.onEditarGrupo(poligono.campo, poligono.valores));
           this.capaGrupos.addLayer(capa);
           this.capaGrupos.addLayer(etiqueta);
         }

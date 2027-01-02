@@ -52,6 +52,8 @@ async function main() {
   });
 
   await cp(path.join(raiz, 'src/renderer/index.html'), path.join(dist, 'renderer/index.html'));
+  // Icono de la aplicación: se usa como logo en la esquina superior izquierda.
+  await cp(path.join(raiz, 'build/icon.png'), path.join(dist, 'renderer/icono.png'));
 
   // Datos de URL del AIP incluidas en la aplicación (no versionados en Git).
   const datosUrls = path.join(raiz, 'datos', 'urls-aip.json');

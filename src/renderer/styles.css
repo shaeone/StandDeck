@@ -119,17 +119,13 @@ button:focus-visible {
 }
 
 .marca__icono {
-  display: grid;
+  display: block;
   flex: 0 0 auto;
-  place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 9px;
-  background: linear-gradient(135deg, #0ea5e9, #2563eb);
   box-shadow: 0 4px 14px rgba(14, 165, 233, 0.35);
-  color: #fff;
-  font-size: 18px;
-  font-weight: 800;
+  object-fit: contain;
 }
 
 .marca__titulo {
@@ -2624,21 +2620,6 @@ body.redimensionando {
   align-items: stretch;
   gap: 7px;
   max-width: min(540px, calc(100% - 24px));
-}
-
-.leyenda__checkbox {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--texto-suave);
-  font-size: 11px;
-  cursor: pointer;
-  user-select: none;
-}
-
-.leyenda__checkbox input {
-  margin: 0;
-  accent-color: var(--acento);
 }
 
 .leyenda__cuenta {

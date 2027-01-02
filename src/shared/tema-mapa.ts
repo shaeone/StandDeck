@@ -13,7 +13,19 @@ export type TemaMapa =
   | 'engineType'
   | 'codeMin'
   | 'codeMax';
-export type SeleccionTemaMapa = 'auto' | TemaMapa;
+// Opciones del desplegable de tema que agrupan el mapa por valores comunes.
+export type SeleccionGrupoMapa = 'grupoCallsign' | 'grupoAdep' | 'grupoNotCallsign';
+export type SeleccionTemaMapa = 'auto' | TemaMapa | SeleccionGrupoMapa;
+
+export function esSeleccionGrupo(
+  seleccion: SeleccionTemaMapa,
+): seleccion is SeleccionGrupoMapa {
+  return (
+    seleccion === 'grupoCallsign' ||
+    seleccion === 'grupoAdep' ||
+    seleccion === 'grupoNotCallsign'
+  );
+}
 
 export interface CategoriaTema {
   valor: string;
@@ -37,6 +49,9 @@ export const ETIQUETA_TEMA_MAPA: Record<SeleccionTemaMapa, string> = {
   engineType: 'ENGINE TYPE',
   codeMin: 'CODE mínimo',
   codeMax: 'CODE máximo',
+  grupoCallsign: 'Indicativos',
+  grupoAdep: 'ADEP',
+  grupoNotCallsign: 'NOTCALLSIGN',
 };
 
 // Color de los valores sin datos (campos vacíos o desconocidos).
@@ -99,6 +114,8 @@ const PALETA_DINAMICA = [
 // Schengen, prioridad, WTC, USE, ENGINE TYPE, CODE mínimo o CODE máximo. Sin
 // filtros activos se colorea por salida.
 export function resolverTemaMapa(filtros: Filtros, seleccion: SeleccionTemaMapa): TemaMapa {
+  // Con una opción de agrupación, el color base no importa: manda el grupo.
+  if (esSeleccionGrupo(seleccion)) return 'salida';
   if (seleccion !== 'auto') return seleccion;
   if (filtros.schengen !== '') return 'schengen';
   if (filtros.prioridad !== '') return 'prioridad';

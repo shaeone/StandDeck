@@ -381,18 +381,19 @@ Detalles importantes:
   mínimo, CODE máximo). Los marcadores se colorean por ese campo, con un color
   distinto para cada valor (gris si no hay datos), y la leyenda solo muestra las
   categorías visibles. Los stands sin coordenadas no tienen marcador.
-- **Agrupar por indicativos comunes**: marca **Indicativos** en la leyenda. Los
-  stands visibles con el mismo conjunto de `CALLSIGN` forman un grupo (no
-  importan mayúsculas, orden ni repetidos). Cada grupo tiene su color en los
+- **Agrupar por valores comunes**: el selector de tema del mapa incluye las
+  opciones **Indicativos** (`CALLSIGN`), **ADEP** y **NOTCALLSIGN**, que agrupan
+  los stands visibles con el mismo conjunto de valores del campo (no importan
+  mayúsculas, orden ni repetidos). Cada grupo tiene su color en los
   marcadores y en la leyenda. Además, se dibuja un polígono con borde azul
   discontinuo alrededor de los stands más cercanos de cada grupo (a 200 m o
   menos entre sí); los stands del mismo grupo que quedan lejos no entran en ese
-  polígono. En la esquina inferior derecha del polígono se muestran los
-  indicativos comunes. Los stands sin `CALLSIGN` se ven en gris. Al pulsar una
-  entrada de indicativos de la leyenda se seleccionan todos los stands del
-  aeropuerto con esos indicativos, aunque un filtro los oculte, y se abre la
-  edición masiva. La etiqueta de indicativos de cada polígono del mapa hace lo
-  mismo al pulsarla; al pasar el ratón por ella se resalta su polígono.
+  polígono. En la esquina inferior derecha del polígono se muestran los valores
+  comunes. Los stands sin valores en el campo elegido se ven en gris. Al pulsar
+  una entrada de la leyenda se seleccionan todos los stands del aeropuerto con
+  esos valores en ese campo, aunque un filtro los oculte, y se abre la edición
+  masiva. La etiqueta de cada polígono del mapa hace lo mismo al pulsarla; al
+  pasar el ratón por ella se resalta su polígono.
 - **Etiquetas de designador**: con zoom 16 o mayor, cada marcador muestra su
   designador al lado, en negro con contorno blanco.
 - **Tipo de mapa**: el selector de la leyenda cambia el mapa base entre
