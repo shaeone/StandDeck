@@ -589,6 +589,9 @@ aplicar.
   con un borde y un degradado suave que entra desde la izquierda de la fila:
   **rojo** si tienen un error o les faltan coordenadas, y **amarillo** si solo
   tienen avisos. Si coinciden error y aviso, prevalece el rojo.
+- **Corregir bloqueos**: botón junto a **Salud** que corrige los `BLOCKS` no
+  recíprocos. Pide confirmación y añade en el otro sentido el bloqueo que falta
+  (la misma incompatibilidad o el mismo `BLOCKS` con umbral).
 - **Restaurar originales**: en la barra superior, restaura en masa los stands
   visibles los campos originales del AIP o de GRPlugin que elijas. En stands
   mixtos, la posición y las incompatibilidades se restauran solo desde el AIP.

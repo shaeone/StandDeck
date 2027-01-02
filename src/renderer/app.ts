@@ -52,6 +52,7 @@ import {
   type FuenteOriginal,
 } from '../shared/originales';
 import { analizarSalud, type ProblemaSalud } from '../shared/salud';
+import { corregirBloqueosNoReciprocos } from '../shared/bloqueos-reciprocos';
 import {
   crearLeyendaTema,
   ETIQUETA_TEMA_MAPA,
@@ -287,6 +288,7 @@ class Aplicacion {
   private readonly botonGeometria: HTMLButtonElement;
   private readonly botonRecargarAip: HTMLButtonElement;
   private readonly botonSalud: HTMLButtonElement;
+  private readonly botonCorregirBloqueos: HTMLButtonElement;
   private readonly botonRestaurarOriginales: HTMLButtonElement;
   private readonly botonHistorial: HTMLButtonElement;
   private readonly botonDeshacer: HTMLButtonElement;
@@ -479,6 +481,7 @@ class Aplicacion {
     this.botonGeometria = obtenerElemento<HTMLButtonElement>('#boton-geometria');
     this.botonRecargarAip = obtenerElemento<HTMLButtonElement>('#boton-recargar-aip');
     this.botonSalud = obtenerElemento<HTMLButtonElement>('#boton-salud');
+    this.botonCorregirBloqueos = obtenerElemento<HTMLButtonElement>('#boton-corregir-bloqueos');
     this.botonRestaurarOriginales = obtenerElemento<HTMLButtonElement>('#boton-restaurar-originales');
     this.botonHistorial = obtenerElemento<HTMLButtonElement>('#boton-historial');
     this.botonDeshacer = obtenerElemento<HTMLButtonElement>('#boton-deshacer');
@@ -786,6 +789,7 @@ class Aplicacion {
       });
     });
     this.botonSalud.addEventListener('click', () => this.abrirSalud());
+    this.botonCorregirBloqueos.addEventListener('click', () => this.solicitarCorregirBloqueos());
     this.botonRestaurarOriginales.addEventListener('click', () => this.abrirRestaurarOriginales());
     this.botonHistorial.addEventListener('click', () => void this.abrirHistorial());
     this.botonDeshacer.addEventListener('click', () => void this.deshacerUltimoCambio());
@@ -2100,6 +2104,19 @@ class Aplicacion {
       ? 'Carga o importa stands para revisar la salud del aeropuerto'
       : `${errores} error${errores === 1 ? '' : 'es'} y ${avisos} aviso${avisos === 1 ? '' : 's'} antes de exportar`;
     this.botonSalud.classList.toggle('boton--alerta', errores > 0);
+    const bloqueosNoReciprocos = problemas.filter(
+      (problema) => problema.codigo === 'bloqueo-no-reciproco',
+    ).length;
+    this.botonCorregirBloqueos.disabled = !listo || bloqueosNoReciprocos === 0;
+    this.botonCorregirBloqueos.textContent =
+      bloqueosNoReciprocos > 0
+        ? `Corregir bloqueos (${bloqueosNoReciprocos})`
+        : 'Corregir bloqueos';
+    this.botonCorregirBloqueos.title = !this.estado.hayDatos
+      ? 'Carga o importa stands para corregir bloqueos no recíprocos'
+      : bloqueosNoReciprocos === 0
+        ? 'No hay bloqueos no recíprocos que corregir'
+        : `Corrige ${bloqueosNoReciprocos} bloqueo${bloqueosNoReciprocos === 1 ? '' : 's'} no recíproco${bloqueosNoReciprocos === 1 ? '' : 's'}: añade el bloqueo que falta en el otro sentido (pide confirmación)`;
     this.botonRestaurarOriginales.disabled =
       !listo || !this.estado.hayDatos || this.ultimaListaVisible.length === 0;
     this.botonHistorial.disabled = !listo || this.estado.aeropuerto === '';
@@ -2827,6 +2844,82 @@ class Aplicacion {
       );
     }
     this.dialogoSalud.abrir(problemas, (standId) => this.editarStand(standId), avisoPrevio);
+  }
+
+  // --- Corrección de bloqueos no recíprocos -------------------------------
+
+  private solicitarCorregirBloqueos(): void {
+    if (this.estado.cargando || !this.estado.hayDatos) return;
+    const resultado = corregirBloqueosNoReciprocos(this.estado.stands);
+    const total = resultado.correcciones.length;
+    if (total === 0) {
+      this.registro.info('Corrección de bloqueos no recíprocos: no hay nada que corregir.');
+      this.toasts.mostrar('No hay bloqueos no recíprocos que corregir', 'aviso', 4500);
+      return;
+    }
+    const maxLista = 20;
+    const lineas = resultado.correcciones
+      .slice(0, maxLista)
+      .map(
+        (correccion) =>
+          `• ${correccion.designador} pasará a bloquear a ${correccion.bloqueaA}.`,
+      );
+    if (total > maxLista) lineas.push(`… y ${total - maxLista} más.`);
+    this.dialogoConfirmacion.abrir({
+      titulo: 'Corregir bloqueos no recíprocos',
+      mensaje:
+        `${total} bloqueo${total === 1 ? '' : 's'} no recíproco${total === 1 ? '' : 's'}: ` +
+        'un stand bloquea a otro y el otro no lo bloquea a él. Se añadirá el bloqueo que falta en el otro sentido.\n\n' +
+        lineas.join('\n'),
+      textoConfirmar: 'Corregir bloqueos',
+      alConfirmar: () => {
+        void this.confirmarCorregirBloqueos();
+      },
+    });
+  }
+
+  private async confirmarCorregirBloqueos(): Promise<void> {
+    if (this.estado.cargando) return;
+    const { aeropuerto, stands } = this.estado;
+    if (aeropuerto === '' || !this.estado.hayDatos) return;
+    const resultado = corregirBloqueosNoReciprocos(stands);
+    const total = resultado.correcciones.length;
+    if (total === 0) {
+      this.toasts.mostrar('No hay bloqueos no recíprocos que corregir', 'aviso', 4500);
+      return;
+    }
+    this.salirModoGeometria();
+    this.marcarCargando(true);
+    try {
+      await window.standdeck.guardarStands(
+        aeropuerto,
+        resultado.stands,
+        `Corregir bloqueos no recíprocos (${total} ${total === 1 ? 'cambio' : 'cambios'})`,
+      );
+      this.aplicarCambioEnStands(resultado.stands);
+      await this.refrescarHistorial();
+      const detalle = resultado.correcciones
+        .slice(0, 8)
+        .map((correccion) => `${correccion.designador} bloquea a ${correccion.bloqueaA}`)
+        .join('; ');
+      this.registro.info(
+        `Bloqueos no recíprocos corregidos en ${aeropuerto}: ${total} bloqueo${total === 1 ? '' : 's'} añadido${total === 1 ? '' : 's'} en el otro sentido (${detalle}${total > 8 ? '; …' : ''}).`,
+      );
+      this.toasts.mostrar(
+        `Bloqueos no recíprocos corregidos (${total} ${total === 1 ? 'cambio' : 'cambios'})`,
+        'exito',
+      );
+    } catch (error) {
+      const mensaje = mensajeDeError(error);
+      this.registro.error(`No se pudieron corregir los bloqueos no recíprocos: ${mensaje}`);
+      this.toasts.mostrar(
+        `No se pudieron corregir los bloqueos no recíprocos: ${mensaje}`,
+        'error',
+        7000,
+      );
+    } finally {
+      this.marcarCargando(false);
+    }
   }
 
   // --- Historial de cambios -------------------------------------------------

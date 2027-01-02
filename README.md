@@ -841,7 +841,10 @@ estado existente sin bajas falsas.
   A), **`LIMITS` contradictorios** (envergadura limitada en metros o código
   A–F menor que el mínimo del otro stand, o longitud limitada menor que su
   mínimo) y **`LIMITS` mutuos** (A y B se limitan entre sí; se avisa una vez).
-  No se miden solapes geométricos.
+  No se miden solapes geométricos. El botón **Corregir bloqueos (N)**, junto a
+  **Salud**, corrige los avisos de `BLOCKS` no recíprocos: pide confirmación y
+  añade en el otro sentido el bloqueo que falta (la misma incompatibilidad o el
+  mismo `BLOCKS` con umbral).
 - **Filas marcadas en la lista**: los stands con problemas de salud se marcan
   con un borde y un degradado suave desde la izquierda de la fila: **rojo** si
   tienen un error o les faltan coordenadas, y **amarillo** si solo tienen

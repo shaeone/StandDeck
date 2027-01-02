@@ -2,6 +2,19 @@
 
 Cambios de StandDeck desde la versión anterior. La versión está en `VERSION`.
 
+## 0.1.3 — 2027-01-02
+
+### Mapa
+- Agrupación del mapa por `CALLSIGN`, `ADEP` y `NOTCALLSIGN` en el desplegable de tema del mapa. Sustituye las casillas de agrupación; solo se agrupa por un campo a la vez.
+- Logo de la aplicación en la cabecera.
+
+### Salud
+- Nuevo error de salud si el código de `Máx. aeronave` no existe en la base de datos de aeronaves. Bloquea la exportación.
+- Nuevo botón **Corregir bloqueos** junto a **Salud**. Corrige los `BLOCKS` no recíprocos: si un stand bloquea a otro y el otro no lo bloquea a él, añade en el otro sentido la incompatibilidad o el `BLOCKS` con el mismo umbral. Pide confirmación y el cambio se puede deshacer.
+
+### Documentación
+- `README.md` y `MANUAL.md` actualizados con la agrupación del mapa, el error de aeronave desconocida y la corrección de bloqueos no recíprocos.
+
 ## 0.1.2 — 2026-12-31
 
 ### Importador de AIP y revisión
