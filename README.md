@@ -828,7 +828,8 @@ estado existente sin bajas falsas.
 - **Salud del aeropuerto**: botón **Salud (N)** (en rojo si hay errores) con el
   resumen de errores y avisos. Los errores (rangos mínimos/máximos incoherentes,
   `PRIORITY` fuera de rango, coordenadas o radio inválidos, `BLOCKS`/`LIMITS`
-  incoherentes, **stands duplicados**: dos o más stands con el mismo designador,
+  incoherentes, **código de Máx. aeronave que no existe en la base de datos de
+  aeronaves**, **stands duplicados**: dos o más stands con el mismo designador,
   aunque tengan rampas distintas, etc.) **bloquean la exportación**: al pulsar
   Exportar se abre este panel y no se escribe nada. El mensaje de stand
   duplicado indica cuántos lo comparten, la rampa de cada uno y que GRPlugin no

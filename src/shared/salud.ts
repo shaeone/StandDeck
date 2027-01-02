@@ -12,6 +12,7 @@ import {
   TIPOS_MOTOR,
 } from './defaults';
 import { designadoresIncompatibles } from './grplugin';
+import { normalizarMaxAcft, type AircraftDatabase } from './aircraft-db';
 
 export type SeveridadSalud = 'error' | 'aviso';
 
@@ -25,6 +26,7 @@ export type CodigoSalud =
   | 'rango-min-mayor-max'
   | 'code-min-sin-max'
   | 'code-min-mayor-max'
+  | 'aeronave-desconocida'
   | 'coord-pocos-vertices'
   | 'bloqueo-sin-stands'
   | 'bloqueo-sin-umbral'
@@ -115,7 +117,10 @@ function claveDesignadorSalud(designador: string): string {
 
 // Devuelve los problemas del aeropuerto ordenados: primero los errores que
 // bloquean la exportación y después los avisos, por designador.
-export function analizarSalud(stands: readonly Stand[]): ProblemaSalud[] {
+export function analizarSalud(
+  stands: readonly Stand[],
+  db: AircraftDatabase | null = null,
+): ProblemaSalud[] {
   const problemas: ProblemaSalud[] = [];
   const conocidos = new Set<string>();
   const cuantosDesignador = new Map<string, number>();
@@ -217,6 +222,20 @@ export function analizarSalud(stands: readonly Stand[]): ProblemaSalud[] {
       codigos.indexOf(stand.codeMin) > codigos.indexOf(stand.codeMax)
     ) {
       agregar('error', 'code-min-mayor-max', stand, `CODE: el mínimo (${stand.codeMin}) es mayor que el máximo (${stand.codeMax}).`);
+    }
+
+    // El código de aeronave de Máx. aeronave debe existir en la base de datos.
+    // Sin base de datos cargada no se puede comprobar.
+    if (db !== null && stand.maxAcft.trim() !== '') {
+      const aeronave = normalizarMaxAcft(stand.maxAcft, db);
+      if (aeronave.tipo === 'omitido') {
+        agregar(
+          'error',
+          'aeronave-desconocida',
+          stand,
+          `Máx. aeronave: el código «${stand.maxAcft.trim()}» no existe en la base de datos de aeronaves.`,
+        );
+      }
     }
 
     if (stand.wtc !== '' && letrasInvalidas(stand.wtc, CATEGORIAS_WTC).length > 0) {

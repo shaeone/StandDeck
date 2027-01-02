@@ -328,6 +328,7 @@ class Aplicacion {
   private arrastrandoDivisor = false;
   private ultimaListaVisible: Stand[] = [];
   private gruposMapa: GrupoMapa[] = [];
+  private dbAeronaves: AircraftDatabase | null = null;
   private configuracion: Configuracion = {
     carpetaExportacion: null,
     carpetaGrPlugin: null,
@@ -566,8 +567,14 @@ class Aplicacion {
     });
     window.standdeck.aircraftDb.onEstado((estado) => {
       this.barraAeronaves.recibirEstado(estado);
+      void this.recargarBaseAeronaves();
     });
     void this.barraAeronaves.iniciar().catch(() => undefined);
+    try {
+      this.dbAeronaves = await window.standdeck.aircraftDb.get();
+    } catch {
+      this.dbAeronaves = null;
+    }
 
     // Los controles se bloquean sin tocar estado.cargando: cargarAeropuerto()
     // comprueba ese indicador y debe poder ejecutarse.
@@ -599,6 +606,16 @@ class Aplicacion {
     } finally {
       this.marcarCargando(false);
     }
+  }
+
+  // Recarga la base de aeronaves y recalcula la salud si ya hay datos.
+  private async recargarBaseAeronaves(): Promise<void> {
+    try {
+      this.dbAeronaves = await window.standdeck.aircraftDb.get();
+    } catch {
+      return;
+    }
+    if (this.estado.hayDatos) this.renderizar();
   }
 
   private marcarCargando(cargando: boolean): void {
@@ -2074,7 +2091,8 @@ class Aplicacion {
     this.botonAnadirStand.disabled = !listo || this.estado.aeropuerto === '';
     this.botonSalud.disabled = !listo || !this.estado.hayDatos;
     const problemas =
-      problemasSalud ?? (this.estado.hayDatos ? analizarSalud(this.estado.stands) : []);
+      problemasSalud ??
+      (this.estado.hayDatos ? analizarSalud(this.estado.stands, this.dbAeronaves) : []);
     const errores = problemas.filter((problema) => problema.severidad === 'error').length;
     const avisos = problemas.length - errores;
     this.botonSalud.textContent = problemas.length > 0 ? `Salud (${problemas.length})` : 'Salud';
@@ -2254,7 +2272,7 @@ class Aplicacion {
       this.toasts.mostrar('No hay stands activos para exportar', 'aviso', 5000);
       return;
     }
-    const problemas = analizarSalud(activos);
+    const problemas = analizarSalud(activos, this.dbAeronaves);
     const errores = problemas.filter((problema) => problema.severidad === 'error');
     if (errores.length > 0) {
       const texto = `${errores.length} error${errores.length === 1 ? '' : 'es'}`;
@@ -2701,7 +2719,7 @@ class Aplicacion {
     const vacio = hayDatos
       ? undefined
       : `Sin stands guardados para ${aeropuerto}.\nCarga el AIP (HTML o PDF) o importa un fichero GRPlugin (.txt).`;
-    const problemasSalud = stands.length > 0 ? analizarSalud(stands) : [];
+    const problemasSalud = stands.length > 0 ? analizarSalud(stands, this.dbAeronaves) : [];
     const alertas = new Map<string, 'error' | 'aviso'>();
     // Sin coordenadas se marca en rojo, aunque en Salud sea un aviso.
     for (const stand of stands) {
@@ -2799,7 +2817,7 @@ class Aplicacion {
 
   private abrirSalud(avisoPrevio = ''): void {
     if (!this.estado.hayDatos) return;
-    const problemas = analizarSalud(this.estado.stands);
+    const problemas = analizarSalud(this.estado.stands, this.dbAeronaves);
     const errores = problemas.filter((problema) => problema.severidad === 'error').length;
     const avisos = problemas.length - errores;
     if (avisoPrevio === '') {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { AircraftDatabase } from './aircraft-db';
 import { valoresGrPluginPorDefecto } from './defaults';
 import { analizarSalud } from './salud';
 import type { Stand } from './types';
@@ -172,6 +173,46 @@ test('avisa de stands duplicados aunque tengan rampas distintas', () => {
   assert.ok(duplicados.some((p) => /rampa R-1/.test(p.mensaje)));
   assert.ok(duplicados.some((p) => /rampa R-4/.test(p.mensaje)));
   assert.ok(duplicados.every((p) => /GRPlugin no admite designadores repetidos/.test(p.mensaje)));
+});
+
+test('un código de Máx. aeronave que no existe en la base de datos es un error', () => {
+  const db: AircraftDatabase = {
+    B738: {
+      icaoCode: 'B738',
+      manufacturer: 'Boeing',
+      model: '737-800',
+      wingspanM: 34.3,
+      wingspanWithWingletsM: 35.9,
+      lengthM: 39.5,
+      tailHeightM: 12.5,
+      wtcIcao: 'M',
+      wtcFaa: 'Large',
+      mtowKg: 79015,
+      approachSpeedKt: 140,
+      sourceVersion: '2025-01-01',
+    },
+  };
+  const problemas = analizarSalud(
+    [
+      crearStand('A1', { maxAcft: 'B738' }),
+      crearStand('A2', { lat: 40.471, maxAcft: 'XXXX' }),
+      crearStand('A3', { lat: 40.472, maxAcft: '30 m' }),
+      crearStand('A4', { lat: 40.473, maxAcft: '' }),
+    ],
+    db,
+  );
+  const desconocidos = problemas.filter((p) => p.codigo === 'aeronave-desconocida');
+  assert.equal(desconocidos.length, 1);
+  assert.equal(desconocidos[0]?.standId, 'A2');
+  assert.equal(desconocidos[0]?.severidad, 'error');
+  assert.match(desconocidos[0]?.mensaje ?? '', /«XXXX» no existe en la base de datos de aeronaves/);
+  // Sin base de datos cargada no se puede comprobar el código.
+  assert.equal(
+    analizarSalud([crearStand('A2', { maxAcft: 'XXXX' })]).filter(
+      (p) => p.codigo === 'aeronave-desconocida',
+    ).length,
+    0,
+  );
 });
 
 test('ordena primero los errores y después los avisos por designador', () => {

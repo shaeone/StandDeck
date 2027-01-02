@@ -146,7 +146,7 @@ export async function exportarVariosAeropuertos(
       if (activos.length === 0) {
         throw new Error(`No hay stands activos para exportar en ${codigo}.`);
       }
-      const errores = analizarSalud(activos).filter((problema) => problema.severidad === 'error');
+      const errores = analizarSalud(activos, db).filter((problema) => problema.severidad === 'error');
       if (errores.length > 0) {
         const primero = errores[0];
         throw new Error(

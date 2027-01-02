@@ -574,7 +574,8 @@ aplicar.
   en la historia.
 - **Salud**: muestra errores y avisos. Los **errores** (por ejemplo, rangos
   mínimos/máximos incoherentes, `PRIORITY` fuera de rango, coordenadas o radio
-  inválidos, `BLOCKS`/`LIMITS` incoherentes, **stands duplicados**: dos o más
+  inválidos, `BLOCKS`/`LIMITS` incoherentes, **código de Máx. aeronave que no
+  existe en la base de datos de aeronaves**, **stands duplicados**: dos o más
   stands con el mismo designador, aunque tengan rampas distintas) **bloquean la
   exportación**. El aviso de duplicado indica cuántos stands comparten el
   designador, su rampa y que GRPlugin no admite designadores repetidos. Los **avisos** (referencias a stands inexistentes, conflictos
